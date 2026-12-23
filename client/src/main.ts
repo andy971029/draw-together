@@ -119,6 +119,10 @@ const isHost = () => state!.hostId === me;
 const hostName = () => state!.players.find((p) => p.id === state!.hostId)?.name ?? "房主";
 const dot = (color: string) => h("i", { class: "dot", style: { "--c": color } });
 
+/** 等待文字：每個字由左到右像波浪舞一樣浮起再降下 */
+const wave = (text: string) => h("p", { class: "wave", role: "img", "aria-label": text },
+  ...[...text].map((c, i) => h("span", { "aria-hidden": "true", style: { "--i": String(i) } }, c)));
+
 function homeView(): Node[] {
   update = () => {};
   const name = h("input", { id: "name", maxlength: 12, value: myName(), autocomplete: "off", placeholder: "例如：小明" });
@@ -178,9 +182,12 @@ function lobbyView(): Node[] {
       choices("回合", "rounds", ROUNDS.map((v) => [v, `${v} 回合`])),
       choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])));
     const enough = s.players.length >= MIN_PLAYERS;
-    foot.replaceChildren(host
-      ? h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start" }) }, enough ? "開始作畫" : "再等 1 個人就能開始")
-      : h("p", {}, `等 ${hostName()} 按下開始。`));
+    if (host) foot.replaceChildren(h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start" }) }, enough ? "開始作畫" : "再等 1 個人就能開始"));
+    else {
+      // 文字沒變就不重建，否則有人加入或改設定時波浪會從頭開始
+      const text = `等 ${hostName()} 按下開始...`;
+      if (foot.firstElementChild?.getAttribute("aria-label") !== text) foot.replaceChildren(wave(text));
+    }
   };
   return [
     h("header", { class: "bar" }, h("button", { class: "link", onclick: leave }, "離開房間")),

@@ -73,6 +73,9 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .chip { min-height: 44px; padding: 4px 14px; border: 2px solid var(--line); border-radius: 4px; background: #fff; }
 .chip[aria-pressed=true] { border-color: var(--ink); background: var(--sun); font-weight: 700; }
 
+.wave span { display: inline-block; white-space: pre; animation: wave 1.8s ease-in-out calc(var(--i) * 70ms) infinite; }
+@keyframes wave { 0%, 40%, 100% { transform: none; } 20% { transform: translateY(-9px); } }
+
 /* 作畫 */
 .topic { width: 100%; max-width: 1200px; display: flex; justify-content: space-between; align-items: center; gap: 16px; color: #fff; }
 .topic span { opacity: .85; }
