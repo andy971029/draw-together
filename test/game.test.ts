@@ -3,11 +3,11 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WebSocket } from "ws";
-import { BOARD, PROTOCOL, layout, viewRect, visibleParts, type ClientMsg, type Mode, type RoomState, type ServerMsg } from "../shared/game.ts";
+import { BOARD, PROTOCOL, layout, viewRect, visibleParts, type ClientMsg, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke } from "../shared/game.ts";
 import { createApp } from "../server/app.ts";
 import { renderPng, toItem, type Judge } from "../server/judge.ts";
-import { cleanStroke } from "../server/room.ts";
-import { TOPICS, pickTopic } from "../server/topics.ts";
+import { cleanStroke, cleanTopics } from "../server/room.ts";
+import { TOPICS, pickTopic } from "../shared/topics.ts";
 
 test("合作模式的切割剛好填滿畫板且不重疊", () => {
   for (let n = 2; n <= 6; n++) {
@@ -29,7 +29,7 @@ test("對戰模式每格大小相同且在畫板內", () => {
 });
 
 test("只把靠近邊界的筆畫片段給鄰居", () => {
-  const [left] = layout("coop", 2), view = viewRect("coop", left); // 看得到 x <= 636
+  const [left] = layout("coop", 2), view = viewRect("coop", "edge", left); // 看得到 x <= 648
   const s = { color: "#000000", size: 4 };
   assert.equal(visibleParts([{ ...s, pts: [900, 100, 950, 100] }], view).length, 0);
   const [part] = visibleParts([{ ...s, pts: [610, 100, 630, 100, 700, 100, 800, 100, 900, 100] }], view);
@@ -74,7 +74,7 @@ class Client {
   }
 }
 
-async function setup(judge: Judge, mode: Mode, n: number) {
+async function setup(judge: Judge, mode: Mode, n: number, extra: Partial<Settings> = {}, topics?: { easy: string[]; hard: string[] }) {
   const app = createApp(judge).listen(0);
   await once(app, "listening");
   const port = (app.address() as AddressInfo).port;
@@ -88,10 +88,11 @@ async function setup(judge: Judge, mode: Mode, n: number) {
   }
   all[0].send({ t: "settings", settings: { mode, difficulty: "hard" } });
   all[0].send({ t: "settings", settings: { rounds: 1, seconds: 45 } }); // 不等回應就連續送，兩次都要生效
-  all[0].send({ t: "start" });
+  all[0].send({ t: "settings", settings: extra });
+  all[0].send({ t: "start", topics });
   for (const c of all) await c.until("開始", () => c.state.phase === "drawing");
-  assert.deepEqual(all[0].state.settings, { mode, difficulty: "hard", rounds: 1, seconds: 45 });
-  assert.ok(TOPICS.hard.includes(all[0].state.topic));
+  assert.deepEqual(all[0].state.settings, { mode, difficulty: "hard", peek: "edge", ai: true, rounds: 1, seconds: 45, ...extra });
+  assert.ok([...TOPICS.hard, ...(topics?.hard ?? [])].includes(all[0].state.topic));
   const close = () => { for (const c of all) c.ws.terminate(); app.close(); };
   return { port, all, close };
 }
@@ -110,7 +111,7 @@ test("合作模式完整流程：偷看邊界、評分失敗重試、投票、�
     const edge = r.x === 0 ? r.x + r.w - 5 : r.x + 5, far = r.x === 0 ? 50 : 1150;
     a.send({ t: "stroke", stroke: { color: "#ff0000", size: 6, pts: [edge, 100, edge, 140] } });
     a.send({ t: "stroke", stroke: { color: "#00ff00", size: 6, pts: [far, 100, far, 140] } });
-    await b.until("peek", () => b.msgs.some((m) => m.t === "peek" && m.cells[0].strokes.length > 0));
+    await b.until("peek", () => b.msgs.some((m) => m.t === "peek" && m.cells.some((c) => c.strokes.length > 0)));
     const peek = JSON.stringify(b.msgs.filter((m) => m.t === "peek"));
     assert.ok(peek.includes("#ff0000") && !peek.includes("#00ff00"), "遠處的筆畫不該外流");
     finish(all);
@@ -171,4 +172,66 @@ test("只接受允許的來源，舊版網頁會被要求重新整理", async ()
     await once(good, "open");
     good.terminate();
   } finally { app.close(); }
+});
+
+test("自訂題目會混進題庫，並清掉不合法的內容", () => {
+  assert.deepEqual(cleanTopics({ easy: [" 水母 ", "水母", 5, "", "「引號」\n換行", "長".repeat(50)] }, "easy"), ["水母", "引號 換行", "長".repeat(20)]);
+  assert.deepEqual(cleanTopics(undefined, "easy"), []);
+  const seen = new Set<string>();
+  for (let i = 0; i <= TOPICS.easy.length; i++) pickTopic("easy", seen, ["水母"]);
+  assert.ok(seen.has("水母"));
+});
+
+/** 依照網頁端的規則，把收到的 peek 套用成鄰居目前的筆畫 */
+const seenBy = (c: Client, id: string) => c.msgs.reduce<Stroke[]>((acc, m) => {
+  const cell = m.t === "peek" ? m.cells.find((x) => x.playerId === id) : undefined;
+  return cell ? [...acc.slice(0, cell.from), ...cell.strokes] : acc;
+}, []);
+
+test("看全部：增量更新在復原、清除、重新連線後都和實際一致", async () => {
+  const { port, all, close } = await setup(async () => assert.fail(), "coop", 2, { peek: "all" });
+  try {
+    const [a, b] = all, r = cellOf(a);
+    const dot = (n: number): ClientMsg => ({ t: "stroke", stroke: { color: "#ff0000", size: 5, pts: [r.x + 300, n] } });
+    const ys = (c: Client) => seenBy(c, a.id).map((s) => s.pts[1]).join();
+    a.send(dot(1)); a.send(dot(2)); a.send(dot(3));
+    await b.until("三筆", () => ys(b) === "1,2,3");
+    a.send({ t: "undo" }); a.send({ t: "undo" }); a.send(dot(4));
+    await b.until("復原後再畫", () => ys(b) === "1,4");
+    a.send(dot(5)); // 還沒通知鄰居就重新連線
+    const again = new Client(port);
+    await once(again.ws, "open");
+    again.send({ t: "join", code: b.state.code, name: "x", token: b.token });
+    await again.until("重連後完整", () => ys(again) === "1,4,5");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(ys(again), "1,4,5");
+    a.send({ t: "clear" }); a.send(dot(6));
+    await again.until("清除", () => ys(again) === "6");
+    again.ws.terminate();
+  } finally { close(); }
+});
+
+test("看不到鄰居：完全不傳送別人的筆畫", async () => {
+  const { all, close } = await setup(async () => assert.fail(), "coop", 2, { peek: "none" });
+  try {
+    all[0].send({ t: "stroke", stroke: { color: "#ff0000", size: 50, pts: [600, 100] } });
+    await new Promise((r) => setTimeout(r, 600));
+    assert.ok(!all[1].msgs.some((m) => m.t === "peek"));
+  } finally { close(); }
+});
+
+test("關閉 AI 評審：不呼叫評審，對戰模式改用投票", async () => {
+  const { all, close } = await setup(async () => assert.fail("不該呼叫評審"), "versus", 2, { ai: false }, { easy: [], hard: ["公司尾牙"] });
+  try {
+    const [a, b] = all;
+    finish(all);
+    await a.until("結果", () => a.state.phase === "result");
+    assert.equal(a.state.judgement, null);
+    assert.equal(a.state.judgeError, null);
+    b.send({ t: "vote", target: a.id });
+    await a.until("投票", () => a.state.votes[b.id] === a.id);
+    a.send({ t: "next" });
+    await a.until("總結", () => a.state.phase === "final");
+    assert.equal(a.state.players.find((p) => p.id === a.id)!.mvp, 1);
+  } finally { close(); }
 });

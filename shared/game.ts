@@ -1,10 +1,12 @@
 // 前後端共用：畫板尺寸、切割方式、訊息格式。
 
 /** 前後端分開部署；訊息格式不相容時加 1，舊網頁會被要求重新整理 */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export const BOARD = { w: 1200, h: 800 };
-export const PEEK = 36; // 合作模式中，看得到鄰居邊界的寬度
+export const PEEK = 48; // 「看邊邊」時，看得到鄰居邊界的寬度
+export const MAX_CUSTOM_TOPICS = 100; // 每個難度
+export const TOPIC_LENGTH = 20;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;
 export const MAX_STROKE_POINTS = 1000;
@@ -13,11 +15,13 @@ export const SECONDS = [45, 60, 90, 120];
 
 export type Mode = "coop" | "versus";
 export type Difficulty = "easy" | "hard";
+export type Peek = "none" | "edge" | "all"; // 合作模式中能看到鄰居多少畫布
+export type CustomTopics = Record<Difficulty, string[]>;
 export type Phase = "lobby" | "drawing" | "judging" | "result" | "final";
 export interface Rect { x: number; y: number; w: number; h: number }
 /** pts 是攤平的 [x0,y0,x1,y1,...]，使用整張畫板的座標 */
 export interface Stroke { color: string; size: number; pts: number[] }
-export interface Settings { mode: Mode; difficulty: Difficulty; rounds: number; seconds: number }
+export interface Settings { mode: Mode; difficulty: Difficulty; peek: Peek; ai: boolean; rounds: number; seconds: number }
 export interface Cell { playerId: string; name: string; color: string; rect: Rect }
 
 export interface ScoreItem {
@@ -46,17 +50,20 @@ export type ClientMsg =
   | { t: "create"; name: string }
   | { t: "join"; code: string; name: string; token?: string }
   | { t: "settings"; settings: Partial<Settings> }
-  | { t: "start" } | { t: "next" } | { t: "retry" } | { t: "lobby" } | { t: "leave" }
+  | { t: "start"; topics?: CustomTopics } | { t: "next" } | { t: "retry" } | { t: "lobby" } | { t: "leave" }
   | { t: "stroke"; stroke: Stroke } | { t: "undo" } | { t: "clear" }
   | { t: "done"; done: boolean }
   | { t: "vote"; target: string };
+
+export interface PeekCell { playerId: string; from: number; strokes: Stroke[] }
 
 export type ServerMsg =
   | { t: "joined"; code: string; id: string; token: string }
   | { t: "error"; message: string; fatal?: boolean }
   | { t: "state"; state: RoomState }
   | { t: "own"; strokes: Stroke[] }
-  | { t: "peek"; cells: { rect: Rect; strokes: Stroke[] }[] }
+  /** 每格從第 from 筆開始換成 strokes，前面的不變 */
+  | { t: "peek"; cells: PeekCell[] }
   | { t: "board"; strokes: Record<string, Stroke[]> };
 
 /** 依模式與人數切割畫板 */
@@ -75,9 +82,10 @@ export function layout(mode: Mode, n: number): Rect[] {
   return [...row(3, 0, h / 2), ...row(3, h / 2, h / 2)];
 }
 
-/** 玩家作畫時看得到的範圍：自己的區塊，合作模式再往外多看一條 */
-export function viewRect(mode: Mode, r: Rect): Rect {
-  if (mode === "versus") return r;
+/** 玩家作畫時看得到的範圍：自己的區塊，合作模式再依設定加上鄰居的部分 */
+export function viewRect(mode: Mode, peek: Peek, r: Rect): Rect {
+  if (mode === "versus" || peek === "none") return r;
+  if (peek === "all") return { x: 0, y: 0, ...BOARD };
   const x = Math.max(0, r.x - PEEK), y = Math.max(0, r.y - PEEK);
   return {
     x, y,

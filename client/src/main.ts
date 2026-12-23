@@ -1,17 +1,16 @@
 import {
   BOARD, MAX_PLAYERS, PROTOCOL, MIN_PLAYERS, ROUNDS, SECONDS, drawCell, layout,
-  type ClientMsg, type Difficulty, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
+  type ClientMsg, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
 } from "../../shared/game.ts";
 import { h, toast } from "./dom.ts";
 import { DrawPad } from "./draw.ts";
+import { DIFFICULTY_NAMES, customTopics, openTopics } from "./topics.ts";
 
 const app = document.getElementById("app")!;
 const MODES: Record<Mode, { name: string; desc: string }> = {
-  coop: { name: "合作拼圖", desc: "同一張圖一人畫一塊，只看得到鄰居的邊，最後拼起來給全隊打分數。" },
-  versus: { name: "各畫各的", desc: "每人在自己的格子畫完整的題目，各自拿分數，比總分。" },
+  coop: { name: "合作拼圖", desc: "同一張圖一人畫一塊，時間到再拼起來看成果。" },
+  versus: { name: "各畫各的", desc: "每人在自己的格子畫完整的題目，比誰畫得好。" },
 };
-
-const DIFFICULTIES: [Difficulty, string][] = [["easy", "簡單：常見的單一東西"], ["hard", "困難：少見的東西或場景"]];
 
 // ---------- 連線 ----------
 // 發布到 GitHub Pages 時由 client/.env.pages 指定後端；本機則連同一台主機
@@ -106,6 +105,7 @@ function render() {
     mounted = key;
     pad?.destroy();
     pad = null;
+    document.querySelector("dialog")?.close();
     app.className = `screen-${s ? phase : "home"}`;
     const view = !s ? homeView() : s.phase === "lobby" ? lobbyView() : s.phase === "drawing" ? drawView()
       : s.phase === "final" ? finalView() : resultView();
@@ -171,18 +171,21 @@ function lobbyView(): Node[] {
         : h("li", { class: "empty" }, "空位");
     }));
     const n = Math.max(MIN_PLAYERS, s.players.length);
-    const choices = <K extends "difficulty" | "rounds" | "seconds">(label: string, key: K, list: [Settings[K], string][]) =>
+    const choices = <K extends Exclude<keyof Settings, "mode">>(label: string, key: K, list: [Settings[K], string][], extra?: Node) =>
       h("div", { class: "choice", role: "group", "aria-label": label }, h("span", {}, label),
-        ...list.map(([v, text]) => h("button", { class: "chip", disabled: !host, "aria-pressed": String(v === s.settings[key]), onclick: () => set({ [key]: v }) }, text)));
+        ...list.map(([v, text]) => h("button", { class: "chip", disabled: !host, "aria-pressed": String(v === s.settings[key]), onclick: () => set({ [key]: v }) }, text)), extra);
     settings.replaceChildren(
       h("div", { class: "modes", role: "group", "aria-label": "玩法" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
         h("button", { class: "mode", disabled: !host, "aria-pressed": String(s.settings.mode === m), onclick: () => set({ mode: m }) },
           miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
-      choices("題目難度", "difficulty", DIFFICULTIES),
+      choices("題目難度", "difficulty", [["easy", DIFFICULTY_NAMES.easy], ["hard", DIFFICULTY_NAMES.hard]],
+        h("button", { class: "chip bank", onclick: () => openTopics(state!.settings.difficulty) }, "題庫")),
+      ...(s.settings.mode === "coop" ? [choices("查看鄰居", "peek", [["none", "看不到"], ["edge", "看邊邊"], ["all", "看全部"]])] : []),
       choices("回合", "rounds", ROUNDS.map((v) => [v, `${v} 回合`])),
-      choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])));
+      choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])),
+      choices("AI 評審", "ai", [[true, "開啟"], [false, "關閉，用投票"]]));
     const enough = s.players.length >= MIN_PLAYERS;
-    if (host) foot.replaceChildren(h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start" }) }, enough ? "開始作畫" : "再等 1 個人就能開始"));
+    if (host) foot.replaceChildren(h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start", topics: customTopics() }) }, enough ? "開始作畫" : "再等 1 個人就能開始"));
     else {
       // 文字沒變就不重建，否則有人加入或改設定時波浪會從頭開始
       const text = `等 ${hostName()} 按下開始...`;
@@ -216,15 +219,16 @@ function drawView(): Node[] {
   };
   requestAnimationFrame(tick);
   const head = h("header", { class: "topic" },
-    h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic)), clock);
-  if (!cell) return [head, h("section", { class: "sheet wait" }, h("p", {}, "這回合已經開始，下一回合就會有你的一塊。")), people];
-  pad = new DrawPad(cell, s.settings.mode, send);
-  const where = s.settings.mode === "coop" ? h("div", { class: "where" },
+    h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic)));
+  if (!cell) return [(head.append(clock), head), h("section", { class: "sheet wait" }, h("p", {}, "這回合已經開始，下一回合就會有你的一塊。")), people];
+  pad = new DrawPad(cell, s.cells, s.settings, send);
+  if (s.settings.mode === "coop") head.append(h("div", { class: "where" },
     h("span", { class: "mini coop", role: "img", "aria-label": "你在整張畫裡的位置" }, ...s.cells.map((c) => h("i", {
       class: c === cell ? "mine" : "",
       style: { left: `${(c.rect.x / BOARD.w) * 100}%`, top: `${(c.rect.y / BOARD.h) * 100}%`, width: `${(c.rect.w / BOARD.w) * 100}%`, height: `${(c.rect.h / BOARD.h) * 100}%` },
-    }))), h("span", {}, "你畫這一塊")) : null;
-  return [head, pad.stage, h("footer", { class: "dock" }, pad.tools, h("div", { class: "dock-side" }, ...(where ? [where] : []), people, done))];
+    }, c === cell && "你"))), h("strong", {}, "你畫這一塊")));
+  head.append(clock);
+  return [head, pad.stage, h("footer", { class: "dock" }, pad.tools, h("div", { class: "dock-side" }, people, done))];
 }
 
 function paintBoard() {
@@ -260,14 +264,14 @@ function download() {
 }
 
 function resultView(): Node[] {
-  const s = state!, coop = s.settings.mode === "coop";
+  const s = state!, voting = s.settings.mode === "coop" || !s.settings.ai;
   const tags = new Map<string, HTMLElement>();
   const pieces = s.cells.map((c, i) => {
     const tag = h("span", { class: "tag" });
     tags.set(c.playerId, tag);
     const mid = { x: c.rect.x + c.rect.w / 2 - BOARD.w / 2, y: c.rect.y + c.rect.h / 2 - BOARD.h / 2 };
     return h("button", {
-      class: "piece", disabled: !coop || c.playerId === me, "aria-label": coop ? `投 ${c.name} 為本回合 MVP` : c.name,
+      class: "piece", disabled: !voting || c.playerId === me, "aria-label": voting ? `投 ${c.name} 為本回合 MVP` : c.name,
       onclick: () => send({ t: "vote", target: c.playerId }),
       style: {
         left: `${(c.rect.x / BOARD.w) * 100}%`, top: `${(c.rect.y / BOARD.h) * 100}%`, width: `${(c.rect.w / BOARD.w) * 100}%`, height: `${(c.rect.h / BOARD.h) * 100}%`,
@@ -293,9 +297,10 @@ function resultView(): Node[] {
       shown = key;
       verdict.replaceChildren(...(s.phase === "judging" ? [h("p", { class: "thinking" }, "評審正在端詳作品…")]
         : s.judgeError ? [h("p", {}, s.judgeError)]
+        : !j ? [h("p", {}, "這場沒有 AI 評審，由大家投票決定。")]
         : [
-          ...(j!.demo ? [h("p", { class: "demo" }, "示範模式：分數是隨機的，不是 AI 評分。")] : []),
-          ...[...j!.items].sort((a, b) => b.total - a.total).map((it) => {
+          ...(j.demo ? [h("p", { class: "demo" }, "示範模式：分數是隨機的，不是 AI 評分。")] : []),
+          ...[...j.items].sort((a, b) => b.total - a.total).map((it) => {
             const c = s.cells.find((x) => x.playerId === it.playerId);
             return h("article", { class: "score" },
               h("div", { class: "total" }, String(it.total)),
@@ -316,27 +321,29 @@ function resultView(): Node[] {
     h("header", { class: "topic" }, h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic))),
     h("div", { class: "result-grid" },
       h("div", {}, h("div", { class: `board ${s.settings.mode}` }, ...pieces),
-        coop && h("p", { class: "hint" }, "點一塊你最喜歡的，投給本回合 MVP。")),
+        voting && h("p", { class: "hint" }, "點一塊你最喜歡的，投給本回合 MVP。")),
       h("div", { class: "side" }, verdict, foot)),
   ];
 }
 
 function finalView(): Node[] {
   const s = state!, coop = s.settings.mode === "coop", foot = h("div", { class: "foot" });
+  const byVote = coop || !s.settings.ai, points = (p: RoomState["players"][number]) => (byVote ? p.mvp : p.score);
   const scored = s.history.filter((x) => x.teamScore !== null);
   const avg = scored.length ? Math.round(scored.reduce((n, x) => n + x.teamScore!, 0) / scored.length) : null;
-  const ranked = [...s.players].sort((a, b) => coop ? b.mvp - a.mvp : b.score - a.score);
-  const rank = (v: number) => 1 + ranked.filter((p) => (coop ? p.mvp : p.score) > v).length;
+  const ranked = [...s.players].sort((a, b) => points(b) - points(a));
+  const rank = (v: number) => 1 + ranked.filter((p) => points(p) > v).length;
+  const winners = ranked.filter((p) => points(p) > 0 && rank(points(p)) === 1).map((p) => p.name).join("、");
   update = () => foot.replaceChildren(
     isHost() ? h("button", { class: "btn primary", onclick: () => send({ t: "lobby" }) }, "回房間再玩一場") : h("p", {}, `等 ${hostName()} 再開一場。`),
     h("button", { class: "btn", onclick: leave }, "離開房間"));
   return [
     h("section", { class: "sheet final" },
-      h("h1", {}, coop ? (avg === null ? "收工" : `全隊平均 ${avg} 分`) : `${ranked.filter((p) => rank(p.score) === 1).map((p) => p.name).join("、")} 獲勝`),
-      coop && h("ol", { class: "history" }, ...s.history.map((x) => h("li", {}, h("span", {}, x.topic), h("b", {}, x.teamScore === null ? "未評分" : `${x.teamScore} 分`)))),
-      coop && h("h2", {}, "MVP 次數"),
+      h("h1", {}, coop && avg !== null ? `全隊平均 ${avg} 分` : winners ? `${winners} ${byVote ? "拿下 MVP" : "獲勝"}` : "收工"),
+      coop && h("ol", { class: "history" }, ...s.history.map((x) => h("li", {}, h("span", {}, x.topic), s.settings.ai && h("b", {}, x.teamScore === null ? "未評分" : `${x.teamScore} 分`)))),
+      byVote && h("h2", {}, "MVP 次數"),
       h("ul", { class: "ranking" }, ...ranked.map((p) => h("li", {},
-        h("em", {}, String(rank(coop ? p.mvp : p.score))), dot(p.color), h("span", {}, p.name), h("b", {}, coop ? `${p.mvp} 次` : `${p.score} 分`)))),
+        h("em", {}, String(rank(points(p)))), dot(p.color), h("span", {}, p.name), h("b", {}, byVote ? `${p.mvp} 次` : `${p.score} 分`)))),
       foot),
   ];
 }

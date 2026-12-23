@@ -1,4 +1,4 @@
-import type { Difficulty } from "../shared/game.ts";
+import type { Difficulty } from "./game.ts";
 
 // 簡單：單一、常見、大家都知道長相的東西。困難：不常見的東西，或是包含場景與動作。
 // 兩種玩法共用；合作模式會切開來畫，所以避免選太小、沒有細節的東西（例如雞蛋）。
@@ -26,8 +26,9 @@ export const TOPICS: Record<Difficulty, string[]> = {
   ],
 };
 
-export function pickTopic(difficulty: Difficulty, used: Set<string>): string {
-  const all = TOPICS[difficulty];
+/** custom 是房主自訂的題目，和內建題庫混在一起抽 */
+export function pickTopic(difficulty: Difficulty, used: Set<string>, custom: string[] = []): string {
+  const all = [...TOPICS[difficulty], ...custom];
   let pool = all.filter((t) => !used.has(t));
   if (!pool.length) { for (const t of all) used.delete(t); pool = all; }
   const topic = pool[Math.floor(Math.random() * pool.length)];

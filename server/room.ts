@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
-  BOARD, MAX_PLAYERS, MAX_STROKE_POINTS, MIN_PLAYERS, ROUNDS, SECONDS, layout, viewRect, visibleParts,
-  type Cell, type ClientMsg, type Judgement, type Phase, type RoomState, type ServerMsg, type Settings, type Stroke,
+  BOARD, MAX_CUSTOM_TOPICS, MAX_PLAYERS, MAX_STROKE_POINTS, MIN_PLAYERS, ROUNDS, SECONDS, TOPIC_LENGTH, layout, viewRect, visibleParts,
+  type Cell, type ClientMsg, type CustomTopics, type Difficulty, type Judgement, type Phase, type RoomState, type ServerMsg, type Settings, type Stroke,
 } from "../shared/game.ts";
 import { JudgeError, type Judge } from "./judge.ts";
-import { pickTopic } from "./topics.ts";
+import { pickTopic } from "../shared/topics.ts";
 
 const COLORS = ["#e4572e", "#2d7dd2", "#f2b705", "#8f4fbf", "#17a398", "#e0559a"];
 const MAX_JUDGE_TRIES = 3;
@@ -24,14 +24,16 @@ export class Room {
   emptySince: number | null = null;
   private judge: Judge;
   private phase: Phase = "lobby";
-  private settings: Settings = { mode: "coop", difficulty: "easy", rounds: 3, seconds: 90 };
+  private settings: Settings = { mode: "coop", difficulty: "easy", peek: "edge", ai: true, rounds: 3, seconds: 90 };
   private hostId = "";
   private round = 0;
   private topic = "";
   private usedTopics = new Set<string>();
+  private customTopics: CustomTopics = { easy: [], hard: [] };
   private endsAt = 0;
   private timer: NodeJS.Timeout | undefined;
   private peekTimer: NodeJS.Timeout | undefined;
+  private changedFrom = new Map<string, number>(); // 上次通知鄰居後，每格從第幾筆開始有變動
   private cells: Cell[] = [];
   private strokes = new Map<string, Stroke[]>();
   private judgement: Judgement | null = null;
@@ -99,14 +101,16 @@ export class Room {
       case "settings": {
         if (!isHost || this.phase !== "lobby") return;
         const s = { ...this.settings, ...m.settings }; // 只送有變動的欄位，連點時才不會互相蓋掉
-        if (!["coop", "versus"].includes(s.mode) || !["easy", "hard"].includes(s.difficulty) || !ROUNDS.includes(s.rounds) || !SECONDS.includes(s.seconds)) return;
-        this.settings = { mode: s.mode, difficulty: s.difficulty, rounds: s.rounds, seconds: s.seconds };
+        if (!["coop", "versus"].includes(s.mode) || !["easy", "hard"].includes(s.difficulty) ||
+          !["none", "edge", "all"].includes(s.peek) || typeof s.ai !== "boolean" || !ROUNDS.includes(s.rounds) || !SECONDS.includes(s.seconds)) return;
+        this.settings = { mode: s.mode, difficulty: s.difficulty, peek: s.peek, ai: s.ai, rounds: s.rounds, seconds: s.seconds };
         return this.sync();
       }
       case "start":
         if (!isHost || this.phase !== "lobby") return;
         if (this.online.length < MIN_PLAYERS) return p.send?.({ t: "error", message: "至少要 2 個人才能開始。" });
         this.round = 0;
+        this.customTopics = { easy: cleanTopics(m.topics, "easy"), hard: cleanTopics(m.topics, "hard") };
         this.history = [];
         for (const x of this.players) { x.score = 0; x.mvp = 0; }
         return this.startRound();
@@ -132,17 +136,22 @@ export class Room {
         if (!mine || !s || mine.length >= MAX_STROKES) return;
         if (mine.reduce((n, x) => n + x.pts.length, s.pts.length) > MAX_NUMBERS) return;
         mine.push(s);
-        return this.queuePeek();
+        return this.queuePeek(p, mine.length - 1);
       }
-      case "undo": this.ownStrokes(p)?.pop(); return this.queuePeek();
-      case "clear": this.ownStrokes(p)?.splice(0); return this.queuePeek();
+      case "undo": {
+        const mine = this.ownStrokes(p);
+        if (!mine?.pop()) return;
+        return this.queuePeek(p, mine.length);
+      }
+      case "clear": this.ownStrokes(p)?.splice(0); return this.queuePeek(p, 0);
       case "done":
         if (this.phase !== "drawing" || !this.cellOf(p.id)) return;
         p.done = m.done === true;
         this.sync();
         return this.checkAllDone();
       case "vote":
-        if (this.settings.mode !== "coop" || (this.phase !== "judging" && this.phase !== "result")) return;
+        // 合作模式選 MVP；沒有 AI 評審時，兩種玩法都靠投票
+        if ((this.settings.mode !== "coop" && this.settings.ai) || (this.phase !== "judging" && this.phase !== "result")) return;
         if (m.target === p.id || !this.cellOf(m.target)) return;
         this.votes.set(p.id, m.target);
         return this.sync();
@@ -162,7 +171,7 @@ export class Room {
   private startRound() {
     this.dropOffline();
     this.round++;
-    this.topic = pickTopic(this.settings.difficulty, this.usedTopics);
+    this.topic = pickTopic(this.settings.difficulty, this.usedTopics, this.customTopics[this.settings.difficulty]);
     this.judgement = null;
     this.judgeError = null;
     this.judgeTries = 0;
@@ -172,6 +181,7 @@ export class Room {
     this.cells = order.map((p, i) => ({ playerId: p.id, name: p.name, color: p.color, rect: rects[i] }));
     this.strokes = new Map(order.map((p) => [p.id, []]));
     for (const p of this.players) p.done = false;
+    this.changedFrom.clear();
     this.phase = "drawing";
     this.endsAt = Date.now() + this.settings.seconds * 1000;
     clearTimeout(this.timer);
@@ -190,9 +200,10 @@ export class Room {
     clearTimeout(this.timer);
     clearTimeout(this.peekTimer);
     this.peekTimer = undefined;
-    this.phase = "judging";
+    this.phase = this.settings.ai ? "judging" : "result";
     this.broadcast(this.boardMsg());
-    void this.runJudge();
+    if (this.settings.ai) void this.runJudge();
+    else this.sync();
   }
 
   private async runJudge() {
@@ -202,7 +213,7 @@ export class Room {
     this.judgeTries++;
     this.sync();
     try {
-      const j = await this.judge({ mode: this.settings.mode, topic: this.topic, cells, strokes: this.strokes });
+      const j = await this.judge({ mode: this.settings.mode, peek: this.settings.peek, topic: this.topic, cells, strokes: this.strokes });
       if (this.phase !== "judging" || this.cells !== cells) return;
       this.judgement = j;
       for (const item of j.items) {
@@ -227,21 +238,27 @@ export class Room {
     for (const p of this.players) if (top && tally.get(p.id) === top) p.mvp++;
   }
 
-  private queuePeek() {
-    if (this.settings.mode !== "coop" || this.phase !== "drawing" || this.peekTimer) return;
-    this.peekTimer = setTimeout(() => {
+  private queuePeek(owner: Player, from: number) {
+    if (this.settings.mode !== "coop" || this.settings.peek === "none" || this.phase !== "drawing") return;
+    this.changedFrom.set(owner.id, Math.min(from, this.changedFrom.get(owner.id) ?? Infinity));
+    this.peekTimer ??= setTimeout(() => {
       this.peekTimer = undefined;
-      for (const p of this.online) this.sendPeek(p);
+      for (const p of this.online) this.sendPeek(p, this.changedFrom);
+      this.changedFrom.clear();
     }, 400);
   }
-  private sendPeek(p: Player) {
-    const cell = this.cellOf(p.id);
-    if (!cell || this.settings.mode !== "coop") return;
-    const view = viewRect("coop", cell.rect);
-    p.send?.({
-      t: "peek",
-      cells: this.cells.filter((c) => c !== cell).map((c) => ({ rect: c.rect, strokes: visibleParts(this.strokes.get(c.playerId)!, view) })),
+  /** changed 省略時傳送全部鄰居目前的畫面 */
+  private sendPeek(p: Player, changed?: Map<string, number>) {
+    const cell = this.cellOf(p.id), { mode, peek } = this.settings;
+    if (!cell || mode !== "coop" || peek === "none") return;
+    const view = viewRect(mode, peek, cell.rect);
+    const cells = this.cells.filter((c) => c !== cell && (!changed || changed.has(c.playerId))).map((c) => {
+      const strokes = this.strokes.get(c.playerId)!;
+      // 看全部時資料量大，只傳有變動的部分；看邊邊的筆畫裁切過，編號對不上，所以整格重傳
+      const from = peek === "all" ? changed?.get(c.playerId) ?? 0 : 0;
+      return { playerId: c.playerId, from, strokes: peek === "all" ? strokes.slice(from) : visibleParts(strokes, view) };
     });
+    if (cells.length) p.send?.({ t: "peek", cells });
   }
 
   private boardMsg(): ServerMsg { return { t: "board", strokes: Object.fromEntries(this.strokes) }; }
@@ -270,4 +287,12 @@ export function cleanStroke(s: unknown): Stroke | null {
   if (!Array.isArray(pts) || pts.length < 2 || pts.length % 2 || pts.length > MAX_STROKE_POINTS * 2) return null;
   if (!pts.every((n) => Number.isFinite(n) && n >= -100 && n <= BOARD.w + 100)) return null;
   return { color, size, pts: pts.map((n) => Math.round(n * 10) / 10) };
+}
+
+export function cleanTopics(topics: unknown, difficulty: Difficulty): string[] {
+  const list = (topics as Partial<CustomTopics> | undefined)?.[difficulty];
+  if (!Array.isArray(list)) return [];
+  const clean = list.slice(0, MAX_CUSTOM_TOPICS).filter((t) => typeof t === "string")
+    .map((t) => t.replace(/[\s「」]+/g, " ").trim().slice(0, TOPIC_LENGTH)).filter(Boolean);
+  return [...new Set(clean)];
 }

@@ -76,6 +76,27 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .wave span { display: inline-block; white-space: pre; animation: wave 1.8s ease-in-out calc(var(--i) * 70ms) infinite; }
 @keyframes wave { 0%, 40%, 100% { transform: none; } 20% { transform: translateY(-9px); } }
 
+/* 題庫 */
+.bank { border-style: dashed; border-color: var(--ink); margin-left: 8px; }
+.topic-dialog { border: 0; color: inherit; width: min(640px, calc(100vw - 24px)); max-height: min(720px, calc(100dvh - 24px)); }
+.topic-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
+.topic-dialog::backdrop { background: rgba(10,30,25,.6); }
+.topic-dialog header { display: flex; justify-content: space-between; align-items: center; }
+.tabs { display: flex; border-bottom: 2px solid var(--ink); }
+.tabs button { flex: 1; min-height: 48px; border: 2px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; background: none; color: var(--muted); font-weight: 700; }
+.tabs [aria-selected=true] { border-color: var(--ink); background: var(--sun); color: var(--ink); }
+.add-topic { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.message { color: var(--cut); font-weight: 700; }
+.message:empty { display: none; }
+.note { font-size: 14px; color: var(--muted); }
+.topic-panel { overflow-y: auto; min-height: 0; display: grid; gap: 8px; align-content: start; }
+.topic-panel h3 { margin: 0; font-size: 16px; }
+.topics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.topics[hidden] { display: none; }
+.topics li { padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
+.topics.mine li { display: flex; align-items: center; padding: 0 0 0 10px; border-color: var(--ink); background: #fff6d6; }
+.topics.mine button { width: 36px; height: 36px; border: 0; background: none; font-size: 20px; line-height: 1; }
+
 /* 作畫 */
 .topic { width: 100%; max-width: 1200px; display: flex; justify-content: space-between; align-items: center; gap: 16px; color: #fff; }
 .topic span { opacity: .85; }
@@ -87,7 +108,7 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .stage canvas { touch-action: none; cursor: crosshair; background: #fff; }
 .stage.locked { opacity: .6; pointer-events: none; }
 .dock { width: 100%; max-width: 1200px; background: #fff; border-radius: 4px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: space-between; align-items: center; }
-.tools, .dock-side, .swatches, .sizes, .actions, .people, .where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tools, .dock-side, .swatches, .sizes, .actions, .people { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tools { gap: 8px 18px; }
 .dock-side { gap: 8px 16px; }
 .swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid #fff; background: var(--c); box-shadow: 0 0 0 1px var(--line); }
@@ -99,8 +120,10 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .people { gap: 4px 12px; font-size: 14px; }
 .people li { display: flex; align-items: center; gap: 5px; }
 .people .off { opacity: .45; }
-.where { font-size: 14px; }
-.where .mini { width: 54px; height: 36px; }
+.where { display: flex; align-items: center; margin-left: auto; gap: 12px; flex-direction: row-reverse; font-size: 20px; }
+.where .mini { width: 108px; height: 72px; flex: none; }
+.topic .where .mini { opacity: 1; }
+.where .mine { display: grid; place-items: center; font-style: normal; font-weight: 900; font-size: 18px; color: var(--ink); }
 .wait { max-width: 480px; }
 .wait ~ .people { color: #fff; }
 
@@ -154,7 +177,10 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
   .actions { gap: 4px; }
   .tool { padding: 4px 8px; font-size: 14px; }
   .dock-side { width: 100%; flex-wrap: nowrap; }
-  .where > span:last-child { display: none; }
+  .where { flex-direction: column; gap: 4px; font-size: 13px; }
+  .where .mini { width: 72px; height: 48px; }
+  .where .mine { font-size: 13px; }
+  .topic { gap: 10px; }
   .people { flex: 1; font-size: 13px; }
   .dock .btn { flex: none; min-height: 44px; padding: 4px 14px; }
 }

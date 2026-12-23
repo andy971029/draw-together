@@ -46,7 +46,7 @@ npm run check    # 型別檢查
 - `shared/game.ts`：切割方式、訊息格式、繪圖函式（前後端共用）
 - `server/room.ts`：房間與回合流程
 - `server/judge.ts`：把筆畫重繪成圖片並評分
-- `server/topics.ts`：題庫
+- `shared/topics.ts`：內建題庫（前後端共用）
 - `client/src/`：畫面與畫筆
 
 房間只存在記憶體，伺服器重啟就會消失。
