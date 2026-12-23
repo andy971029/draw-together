@@ -1,0 +1,22 @@
+[Unit]
+Description=Draw Together game server
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/draw-together
+Environment=PORT=3100 HOST=127.0.0.1 NODE_ENV=production ALLOWED_ORIGINS=https://andy971029.github.io
+ExecStart=%h/.local/node22/bin/node --max-old-space-size=128 --env-file-if-exists=.env server/index.ts
+Restart=always
+RestartSec=10
+MemoryHigh=200M
+MemoryMax=260M
+# 沙箱：家目錄只看得到自己的程式與 Node，而且都是唯讀
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/node22 %h/draw-together
+
+[Install]
+WantedBy=default.target

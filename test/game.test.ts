@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+import { WebSocket } from "ws";
+import { BOARD, PROTOCOL, layout, viewRect, visibleParts, type ClientMsg, type Mode, type RoomState, type ServerMsg } from "../shared/game.ts";
+import { createApp } from "../server/app.ts";
+import { renderPng, toItem, type Judge } from "../server/judge.ts";
+import { cleanStroke } from "../server/room.ts";
+
+test("合作模式的切割剛好填滿畫板且不重疊", () => {
+  for (let n = 2; n <= 6; n++) {
+    const r = layout("coop", n);
+    assert.equal(r.length, n);
+    assert.equal(Math.round(r.reduce((a, c) => a + c.w * c.h, 0)), BOARD.w * BOARD.h);
+  }
+});
+
+test("對戰模式每格大小相同且在畫板內", () => {
+  for (let n = 2; n <= 6; n++) {
+    const r = layout("versus", n);
+    assert.equal(r.length, n);
+    for (const c of r) {
+      assert.deepEqual([c.w, c.h], [r[0].w, r[0].h]);
+      assert.ok(c.x >= 0 && c.x + c.w <= BOARD.w && c.y >= 0 && c.y + c.h <= BOARD.h);
+    }
+  }
+});
+
+test("只把靠近邊界的筆畫片段給鄰居", () => {
+  const [left] = layout("coop", 2), view = viewRect("coop", left); // 看得到 x <= 636
+  const s = { color: "#000000", size: 4 };
+  assert.equal(visibleParts([{ ...s, pts: [900, 100, 950, 100] }], view).length, 0);
+  const [part] = visibleParts([{ ...s, pts: [610, 100, 630, 100, 700, 100, 800, 100, 900, 100] }], view);
+  assert.deepEqual(part.pts, [610, 100, 630, 100, 700, 100]);
+});
+
+test("拒絕不合法的筆畫", () => {
+  assert.ok(cleanStroke({ color: "#112233", size: 5, pts: [1, 2] }));
+  for (const bad of [null, { color: "red", size: 5, pts: [1, 2] }, { color: "#112233", size: 999, pts: [1, 2] },
+    { color: "#112233", size: 5, pts: [1] }, { color: "#112233", size: 5, pts: [1, "x"] }, { color: "#112233", size: 5, pts: [1, 1e9] }])
+    assert.equal(cleanStroke(bad), null);
+});
+
+test("總分由程式加權，超出範圍的分數會被夾住", () => {
+  assert.equal(toItem("coop", null, { relevance: 99, completeness: 10, creativity: 10, seams: 10 }, "").total, 100);
+  assert.equal(toItem("versus", "a", { relevance: 8, completeness: 5, creativity: 10 }, "").total, 80);
+});
+
+class Client {
+  ws: WebSocket; id = ""; token = ""; state!: RoomState; msgs: ServerMsg[] = [];
+  constructor(port: number) {
+    this.ws = new WebSocket(`ws://localhost:${port}/ws?v=${PROTOCOL}`);
+    this.ws.on("message", (d) => {
+      const m: ServerMsg = JSON.parse(String(d));
+      this.msgs.push(m);
+      if (m.t === "joined") { this.id = m.id; this.token = m.token; }
+      if (m.t === "state") this.state = m.state;
+    });
+  }
+  send(m: ClientMsg) { this.ws.send(JSON.stringify(m)); }
+  async until(what: string, ok: () => boolean) {
+    for (let i = 0; i < 300; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 10)); }
+    assert.fail(`等不到：${what}`);
+  }
+}
+
+async function setup(judge: Judge, mode: Mode, n: number) {
+  const app = createApp(judge).listen(0);
+  await once(app, "listening");
+  const port = (app.address() as AddressInfo).port;
+  const all: Client[] = [];
+  for (let i = 0; i < n; i++) {
+    const c = new Client(port);
+    await once(c.ws, "open");
+    c.send(i ? { t: "join", code: all[0].state.code, name: `P${i}` } : { t: "create", name: "P0" });
+    await c.until("加入", () => !!c.state);
+    all.push(c);
+  }
+  all[0].send({ t: "settings", settings: { mode } });
+  all[0].send({ t: "settings", settings: { rounds: 1, seconds: 45 } }); // 不等回應就連續送，兩次都要生效
+  all[0].send({ t: "start" });
+  for (const c of all) await c.until("開始", () => c.state.phase === "drawing");
+  assert.deepEqual(all[0].state.settings, { mode, rounds: 1, seconds: 45 });
+  const close = () => { for (const c of all) c.ws.terminate(); app.close(); };
+  return { port, all, close };
+}
+const cellOf = (c: Client) => c.state.cells.find((x) => x.playerId === c.id)!.rect;
+const finish = (all: Client[]) => all.forEach((c) => c.send({ t: "done", done: true }));
+
+test("合作模式完整流程：偷看邊界、評分失敗重試、投票、總結", async () => {
+  let calls = 0;
+  const { all, close } = await setup(async ({ cells, strokes }) => {
+    if (++calls === 1) throw new Error("boom");
+    assert.ok(renderPng({ x: 0, y: 0, ...BOARD }, cells, strokes).length > 1000);
+    return { demo: false, items: [toItem("coop", null, { relevance: 5, completeness: 5, creativity: 5, seams: 5 }, "ok")] };
+  }, "coop", 2);
+  try {
+    const [a, b] = all, r = cellOf(a);
+    const edge = r.x === 0 ? r.x + r.w - 5 : r.x + 5, far = r.x === 0 ? 50 : 1150;
+    a.send({ t: "stroke", stroke: { color: "#ff0000", size: 6, pts: [edge, 100, edge, 140] } });
+    a.send({ t: "stroke", stroke: { color: "#00ff00", size: 6, pts: [far, 100, far, 140] } });
+    await b.until("peek", () => b.msgs.some((m) => m.t === "peek" && m.cells[0].strokes.length > 0));
+    const peek = JSON.stringify(b.msgs.filter((m) => m.t === "peek"));
+    assert.ok(peek.includes("#ff0000") && !peek.includes("#00ff00"), "遠處的筆畫不該外流");
+    finish(all);
+    await a.until("評分失敗", () => a.state.phase === "result" && !!a.state.judgeError);
+    b.send({ t: "retry" }); // 不是房主，無效
+    a.send({ t: "retry" });
+    await a.until("重試成功", () => a.state.phase === "result" && !!a.state.judgement);
+    assert.equal(calls, 2);
+    a.send({ t: "vote", target: a.id }); // 不能投自己
+    b.send({ t: "vote", target: a.id });
+    await a.until("投票", () => Object.keys(a.state.votes).length > 0);
+    assert.deepEqual(a.state.votes, { [b.id]: a.id });
+    a.send({ t: "next" });
+    await a.until("總結", () => a.state.phase === "final");
+    assert.equal(a.state.history[0].teamScore, 50);
+    assert.equal(a.state.players.find((p) => p.id === a.id)!.mvp, 1);
+  } finally { close(); }
+});
+
+test("對戰模式 6 人各自計分，第 7 人進不來，斷線可回到原位", async () => {
+  const { port, all, close } = await setup(async ({ cells }) => ({
+    demo: false, items: cells.map((c, i) => toItem("versus", c.playerId, { relevance: i, completeness: i, creativity: i }, "")),
+  }), "versus", 6);
+  try {
+    const extra = new Client(port);
+    await once(extra.ws, "open");
+    extra.send({ t: "join", code: all[0].state.code, name: "P7" });
+    await extra.until("滿員", () => extra.msgs.some((m) => m.t === "error" && !!m.fatal));
+    extra.ws.terminate();
+
+    const old = all[1], code = old.state.code;
+    old.send({ t: "stroke", stroke: { color: "#123456", size: 6, pts: [10, 10] } });
+    await new Promise((r) => setTimeout(r, 50));
+    old.ws.terminate();
+    await all[0].until("離線", () => all[0].state.players.some((p) => !p.online));
+    const back = (all[1] = new Client(port));
+    await once(back.ws, "open");
+    back.send({ t: "join", code, name: "x", token: old.token });
+    await back.until("筆畫還在", () => back.msgs.some((m) => m.t === "own" && m.strokes.length === 1));
+    assert.equal(back.id, old.id);
+
+    finish(all);
+    await all[0].until("結果", () => all[0].state.phase === "result");
+    assert.deepEqual(all[0].state.players.map((p) => p.score).sort((a, b) => a - b), [0, 10, 20, 30, 40, 50]);
+  } finally { close(); }
+});
+
+test("只接受允許的來源，舊版網頁會被要求重新整理", async () => {
+  const app = createApp(async () => assert.fail(), ["https://ok.example"]).listen(0);
+  await once(app, "listening");
+  const url = `ws://localhost:${(app.address() as AddressInfo).port}/ws`;
+  try {
+    const [err] = await once(new WebSocket(`${url}?v=${PROTOCOL}`, { origin: "https://evil.example" }), "error").catch((e) => [e]);
+    assert.match(String(err), /401/);
+    const [msg] = await once(new WebSocket(`${url}?v=0`, { origin: "https://ok.example" }), "message");
+    assert.match(String(msg), /重新整理/);
+    const good = new WebSocket(`${url}?v=${PROTOCOL}`, { origin: "https://ok.example" });
+    await once(good, "open");
+    good.terminate();
+  } finally { app.close(); }
+});

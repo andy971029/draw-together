@@ -1,0 +1,338 @@
+import {
+  BOARD, MAX_PLAYERS, PROTOCOL, MIN_PLAYERS, ROUNDS, SECONDS, drawCell, layout,
+  type ClientMsg, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
+} from "../../shared/game.ts";
+import { h, toast } from "./dom.ts";
+import { DrawPad } from "./draw.ts";
+
+const app = document.getElementById("app")!;
+const MODES: Record<Mode, { name: string; desc: string }> = {
+  coop: { name: "合作拼圖", desc: "同一張圖一人畫一塊，只看得到鄰居的邊，最後拼起來給全隊打分數。" },
+  versus: { name: "各畫各的", desc: "每人在自己的格子畫完整的題目，各自拿分數，比總分。" },
+};
+
+// ---------- 連線 ----------
+// 發布到 GitHub Pages 時由 client/.env.pages 指定後端；本機則連同一台主機
+const SERVER = import.meta.env.VITE_SERVER || `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
+let ws: WebSocket | null = null;
+let me = "";
+let state: RoomState | null = null;
+let board: Record<string, Stroke[]> = {};
+let retries = 0;
+
+// 用 sessionStorage，所以同一台電腦開多個分頁就是多個玩家
+const session = {
+  get: (): { code: string; token: string } | null => JSON.parse(sessionStorage.getItem("draw-together:seat") ?? "null"),
+  set: (code: string, token: string) => sessionStorage.setItem("draw-together:seat", JSON.stringify({ code, token })),
+  clear: () => sessionStorage.removeItem("draw-together:seat"),
+};
+const myName = () => localStorage.getItem("draw-together:name") ?? "";
+
+function send(m: ClientMsg) {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+}
+
+function connect(first: ClientMsg) {
+  ws?.close();
+  const sock = new WebSocket(`${SERVER}/ws?v=${PROTOCOL}`);
+  ws = sock;
+  sock.onopen = () => send(first);
+  sock.onmessage = (e) => { if (ws === sock) receive(JSON.parse(e.data)); };
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    ws = null;
+    const seat = session.get();
+    if (seat && retries < 6) {
+      toast("連線中斷，正在重新連線…");
+      setTimeout(() => { if (!ws) connect({ t: "join", code: seat.code, name: myName(), token: seat.token }); }, 800 * 2 ** retries++);
+    } else goHome("連不上伺服器，請稍後再試。");
+  };
+}
+
+function goHome(message?: string) {
+  const old = ws;
+  ws = null;
+  old?.close();
+  session.clear();
+  state = null;
+  retries = 0;
+  history.replaceState(null, "", location.pathname + location.hash);
+  render();
+  if (message) toast(message);
+}
+
+function leave() {
+  send({ t: "leave" });
+  history.replaceState(null, "", location.pathname);
+  goHome();
+}
+
+function receive(m: ServerMsg) {
+  switch (m.t) {
+    case "joined":
+      me = m.id;
+      retries = 0;
+      session.set(m.code, m.token);
+      history.replaceState(null, "", `#${m.code}`);
+      break;
+    case "state":
+      state = m.state;
+      deadline = performance.now() + state.remainingMs;
+      render();
+      break;
+    case "own": pad?.setOwn(m.strokes); break;
+    case "peek": pad?.setPeek(m.cells); break;
+    case "board": board = m.strokes; paintBoard(); break;
+    case "error":
+      if (m.fatal) goHome(m.message); else toast(m.message);
+  }
+}
+
+// ---------- 畫面 ----------
+let pad: DrawPad | null = null;
+let deadline = 0;
+let mounted = "";
+let update: () => void = () => {};
+
+/** 階段改變時才重建整個畫面，其餘只更新局部，避免打斷作畫與動畫 */
+function render() {
+  const s = state;
+  // 評分中與結果共用同一個畫面，拼圖動畫不會重播
+  const phase = s?.phase === "judging" ? "result" : s?.phase;
+  const key = s ? `${phase}:${s.round}` : "home";
+  if (key !== mounted) {
+    mounted = key;
+    pad?.destroy();
+    pad = null;
+    app.className = `screen-${s ? phase : "home"}`;
+    const view = !s ? homeView() : s.phase === "lobby" ? lobbyView() : s.phase === "drawing" ? drawView()
+      : s.phase === "final" ? finalView() : resultView();
+    app.replaceChildren(...view);
+    window.scrollTo(0, 0);
+  }
+  update();
+}
+
+const isHost = () => state!.hostId === me;
+const hostName = () => state!.players.find((p) => p.id === state!.hostId)?.name ?? "房主";
+const dot = (color: string) => h("i", { class: "dot", style: { "--c": color } });
+
+function homeView(): Node[] {
+  update = () => {};
+  const name = h("input", { id: "name", maxlength: 12, value: myName(), autocomplete: "off", placeholder: "例如：小明" });
+  const code = h("input", { id: "code", maxlength: 4, class: "code-input", autocomplete: "off", autocapitalize: "characters", placeholder: "ABCD", value: location.hash.slice(1, 5).toUpperCase() });
+  const go = (m: (n: string) => ClientMsg) => {
+    const n = name.value.trim();
+    if (!n) { name.focus(); return toast("先幫自己取個名字。"); }
+    localStorage.setItem("draw-together:name", n);
+    retries = 6; // 第一次連線失敗就直接回報，不重試
+    connect(m(n));
+  };
+  const join = (e: Event) => {
+    e.preventDefault();
+    if (code.value.trim().length !== 4) { code.focus(); return toast("房號是 4 個字。"); }
+    go((n) => ({ t: "join", code: code.value.trim(), name: n }));
+  };
+  const invited = !!code.value;
+  const create = h("button", { type: "button", class: invited ? "btn" : "btn primary", onclick: () => go((n) => ({ t: "create", name: n })) }, "開新房間");
+  const joinRow = h("div", { class: "join-row" }, h("label", { for: "code" }, "房號"), code, h("button", { class: invited ? "btn primary" : "btn" }, "加入房間"));
+  return [
+    h("h1", { class: "logo", "aria-label": "一人畫一塊" }, ...[..."一人畫一塊"].map((c) => h("span", { "aria-hidden": "true" }, c))),
+    h("form", { class: "sheet home", onsubmit: join },
+      h("p", { class: "lead" }, "2 到 6 人，一張畫布切開來畫。拼回去之後，讓 AI 評審打分數。"),
+      h("label", { for: "name" }, "你的名字"), name,
+      ...(invited ? [joinRow, create] : [create, joinRow])),
+  ];
+}
+
+function miniLayout(mode: Mode, n: number) {
+  return h("span", { class: `mini ${mode}`, "aria-hidden": "true" }, ...layout(mode, n).map((r) => h("i", {
+    style: { left: `${(r.x / BOARD.w) * 100}%`, top: `${(r.y / BOARD.h) * 100}%`, width: `${(r.w / BOARD.w) * 100}%`, height: `${(r.h / BOARD.h) * 100}%` },
+  })));
+}
+
+function lobbyView(): Node[] {
+  const seats = h("ul", { class: "seats" }), settings = h("div", { class: "settings" }), foot = h("div", { class: "foot" });
+  const copy = async () => {
+    const url = `${location.origin}${location.pathname}#${state!.code}`;
+    try { await navigator.clipboard.writeText(url); toast("邀請連結已複製。"); } catch { toast(url); }
+  };
+  update = () => {
+    const s = state!, host = isHost(), set = (p: Partial<Settings>) => send({ t: "settings", settings: p });
+    seats.replaceChildren(...Array.from({ length: MAX_PLAYERS }, (_, i) => {
+      const p = s.players[i];
+      return p ? h("li", {}, dot(p.color), h("b", {}, p.name), h("small", {}, [p.id === s.hostId && "房主", p.id === me && "你"].filter(Boolean).join("・")))
+        : h("li", { class: "empty" }, "空位");
+    }));
+    const n = Math.max(MIN_PLAYERS, s.players.length);
+    const choices = (label: string, list: number[], cur: number, unit: string, key: "rounds" | "seconds") =>
+      h("div", { class: "choice", role: "group", "aria-label": label }, h("span", {}, label),
+        ...list.map((v) => h("button", { class: "chip", disabled: !host, "aria-pressed": String(v === cur), onclick: () => set({ [key]: v }) }, `${v} ${unit}`)));
+    settings.replaceChildren(
+      h("div", { class: "modes", role: "group", "aria-label": "玩法" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
+        h("button", { class: "mode", disabled: !host, "aria-pressed": String(s.settings.mode === m), onclick: () => set({ mode: m }) },
+          miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
+      choices("回合", ROUNDS, s.settings.rounds, "回合", "rounds"),
+      choices("作畫時間", SECONDS, s.settings.seconds, "秒", "seconds"));
+    const enough = s.players.length >= MIN_PLAYERS;
+    foot.replaceChildren(host
+      ? h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start" }) }, enough ? "開始作畫" : "再等 1 個人就能開始")
+      : h("p", {}, `等 ${hostName()} 按下開始。`));
+  };
+  return [
+    h("header", { class: "bar" }, h("button", { class: "link", onclick: leave }, "離開房間")),
+    h("section", { class: "sheet lobby" },
+      h("div", { class: "code-row" }, h("div", {}, h("span", {}, "房號"), h("strong", { class: "code" }, state!.code)), h("button", { class: "btn", onclick: copy }, "複製邀請連結")),
+      seats, settings, foot),
+  ];
+}
+
+function drawView(): Node[] {
+  const s = state!, cell = s.cells.find((c) => c.playerId === me);
+  const clock = h("strong", { class: "clock", role: "timer" }), people = h("ul", { class: "people" });
+  const done = h("button", { class: "btn primary", onclick: () => send({ t: "done", done: !state!.players.find((p) => p.id === me)!.done }) });
+  update = () => {
+    people.replaceChildren(...state!.players.filter((p) => state!.cells.some((c) => c.playerId === p.id)).map((p) =>
+      h("li", { class: p.online ? "" : "off" }, dot(p.color), p.name, p.done && h("b", {}, "✓"))));
+    done.textContent = state!.players.find((p) => p.id === me)?.done ? "再改一下" : "畫好了";
+  };
+  const tick = () => {
+    if (!clock.isConnected) return;
+    const left = Math.max(0, deadline - performance.now());
+    clock.textContent = String(Math.ceil(left / 1000));
+    clock.classList.toggle("hurry", left < 10_000);
+    if (left <= 0) pad?.lock();
+    setTimeout(tick, 100);
+  };
+  requestAnimationFrame(tick);
+  const head = h("header", { class: "topic" },
+    h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic)), clock);
+  if (!cell) return [head, h("section", { class: "sheet wait" }, h("p", {}, "這回合已經開始，下一回合就會有你的一塊。")), people];
+  pad = new DrawPad(cell, s.settings.mode, send);
+  const where = s.settings.mode === "coop" ? h("div", { class: "where" },
+    h("span", { class: "mini coop", role: "img", "aria-label": "你在整張畫裡的位置" }, ...s.cells.map((c) => h("i", {
+      class: c === cell ? "mine" : "",
+      style: { left: `${(c.rect.x / BOARD.w) * 100}%`, top: `${(c.rect.y / BOARD.h) * 100}%`, width: `${(c.rect.w / BOARD.w) * 100}%`, height: `${(c.rect.h / BOARD.h) * 100}%` },
+    }))), h("span", {}, "你畫這一塊")) : null;
+  return [head, pad.stage, h("footer", { class: "dock" }, pad.tools, h("div", { class: "dock-side" }, ...(where ? [where] : []), people, done))];
+}
+
+function paintBoard() {
+  for (const cv of app.querySelectorAll<HTMLCanvasElement>("canvas[data-player]")) {
+    const cell = state?.cells.find((c) => c.playerId === cv.dataset.player);
+    if (!cell) continue;
+    cv.width = cell.rect.w;
+    cv.height = cell.rect.h;
+    const ctx = cv.getContext("2d")!;
+    ctx.translate(-cell.rect.x, -cell.rect.y);
+    drawCell(ctx, cell.rect, board[cell.playerId] ?? []);
+  }
+}
+
+function download() {
+  const cv = document.createElement("canvas");
+  cv.width = BOARD.w;
+  cv.height = BOARD.h;
+  const ctx = cv.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, BOARD.w, BOARD.h);
+  for (const c of state!.cells) {
+    drawCell(ctx, c.rect, board[c.playerId] ?? []);
+    if (state!.settings.mode === "versus") { ctx.strokeStyle = "#1c2b27"; ctx.lineWidth = 3; ctx.strokeRect(c.rect.x, c.rect.y, c.rect.w, c.rect.h); }
+  }
+  const topic = state!.topic;
+  cv.toBlob((blob) => {
+    if (!blob) return toast("圖片產生失敗，請再試一次。");
+    const url = URL.createObjectURL(blob);
+    h("a", { href: url, download: `${topic}.png` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
+
+function resultView(): Node[] {
+  const s = state!, coop = s.settings.mode === "coop";
+  const tags = new Map<string, HTMLElement>();
+  const pieces = s.cells.map((c, i) => {
+    const tag = h("span", { class: "tag" });
+    tags.set(c.playerId, tag);
+    const mid = { x: c.rect.x + c.rect.w / 2 - BOARD.w / 2, y: c.rect.y + c.rect.h / 2 - BOARD.h / 2 };
+    return h("button", {
+      class: "piece", disabled: !coop || c.playerId === me, "aria-label": coop ? `投 ${c.name} 為本回合 MVP` : c.name,
+      onclick: () => send({ t: "vote", target: c.playerId }),
+      style: {
+        left: `${(c.rect.x / BOARD.w) * 100}%`, top: `${(c.rect.y / BOARD.h) * 100}%`, width: `${(c.rect.w / BOARD.w) * 100}%`, height: `${(c.rect.h / BOARD.h) * 100}%`,
+        "--dx": `${Math.sign(mid.x) * 14}%`, "--dy": `${mid.y ? Math.sign(mid.y) * 14 : (i % 2 ? 7 : -7)}%`, "--r": `${i % 2 ? 4 : -5}deg`, "--c": c.color,
+      },
+    }, h("canvas", { "data-player": c.playerId }), tag);
+  });
+  const verdict = h("section", { class: "sheet verdict", "aria-live": "polite" }), foot = h("div", { class: "foot" });
+  requestAnimationFrame(paintBoard);
+  let shown = "";
+  update = () => {
+    const s = state!, j = s.judgement;
+    for (const c of s.cells) {
+      const n = Object.values(s.votes).filter((v) => v === c.playerId).length;
+      const item = j?.items.find((x) => x.playerId === c.playerId);
+      const tag = tags.get(c.playerId)!;
+      tag.textContent = `${c.name}${item ? ` ${item.total} 分` : ""}${n ? ` ♥${n}` : ""}`;
+      tag.parentElement!.classList.toggle("voted", s.votes[me] === c.playerId);
+    }
+    // 只在內容真的改變時更新，投票不會讓分數動畫重播
+    const key = `${s.phase}|${s.judgeError}|${!!j}`;
+    if (key !== shown) {
+      shown = key;
+      verdict.replaceChildren(...(s.phase === "judging" ? [h("p", { class: "thinking" }, "評審正在端詳作品…")]
+        : s.judgeError ? [h("p", {}, s.judgeError)]
+        : [
+          ...(j!.demo ? [h("p", { class: "demo" }, "示範模式：分數是隨機的，不是 AI 評分。")] : []),
+          ...[...j!.items].sort((a, b) => b.total - a.total).map((it) => {
+            const c = s.cells.find((x) => x.playerId === it.playerId);
+            return h("article", { class: "score" },
+              h("div", { class: "total" }, String(it.total)),
+              h("div", {}, c ? h("h2", {}, dot(c.color), c.name) : h("h2", {}, "全隊得分"), h("p", {}, it.comment),
+                h("ul", { class: "parts" }, ...it.parts.map((p) => h("li", {}, `${p.label} `, h("b", {}, String(p.score)))))));
+          }),
+        ]));
+    }
+    const last = s.round >= s.settings.rounds;
+    foot.replaceChildren(
+      h("button", { class: "btn", onclick: download }, "下載這張圖"),
+      ...(s.phase !== "result" ? [] : isHost() ? [
+        ...(s.judgeError && s.canRetry ? [h("button", { class: "btn", onclick: () => send({ t: "retry" }) }, "重新評分")] : []),
+        h("button", { class: "btn primary", onclick: () => send({ t: "next" }) }, last ? "看總結" : "下一回合"),
+      ] : [h("p", {}, `等 ${hostName()} 繼續。`)]));
+  };
+  return [
+    h("header", { class: "topic" }, h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic))),
+    h("div", { class: "result-grid" },
+      h("div", {}, h("div", { class: `board ${s.settings.mode}` }, ...pieces),
+        coop && h("p", { class: "hint" }, "點一塊你最喜歡的，投給本回合 MVP。")),
+      h("div", { class: "side" }, verdict, foot)),
+  ];
+}
+
+function finalView(): Node[] {
+  const s = state!, coop = s.settings.mode === "coop", foot = h("div", { class: "foot" });
+  const scored = s.history.filter((x) => x.teamScore !== null);
+  const avg = scored.length ? Math.round(scored.reduce((n, x) => n + x.teamScore!, 0) / scored.length) : null;
+  const ranked = [...s.players].sort((a, b) => coop ? b.mvp - a.mvp : b.score - a.score);
+  const rank = (v: number) => 1 + ranked.filter((p) => (coop ? p.mvp : p.score) > v).length;
+  update = () => foot.replaceChildren(
+    isHost() ? h("button", { class: "btn primary", onclick: () => send({ t: "lobby" }) }, "回房間再玩一場") : h("p", {}, `等 ${hostName()} 再開一場。`),
+    h("button", { class: "btn", onclick: leave }, "離開房間"));
+  return [
+    h("section", { class: "sheet final" },
+      h("h1", {}, coop ? (avg === null ? "收工" : `全隊平均 ${avg} 分`) : `${ranked.filter((p) => rank(p.score) === 1).map((p) => p.name).join("、")} 獲勝`),
+      coop && h("ol", { class: "history" }, ...s.history.map((x) => h("li", {}, h("span", {}, x.topic), h("b", {}, x.teamScore === null ? "未評分" : `${x.teamScore} 分`)))),
+      coop && h("h2", {}, "MVP 次數"),
+      h("ul", { class: "ranking" }, ...ranked.map((p) => h("li", {},
+        h("em", {}, String(rank(coop ? p.mvp : p.score))), dot(p.color), h("span", {}, p.name), h("b", {}, coop ? `${p.mvp} 次` : `${p.score} 分`)))),
+      foot),
+  ];
+}
+
+// ---------- 啟動 ----------
+render();
+const seat = session.get();
+if (seat && (!location.hash || location.hash.slice(1).toUpperCase() === seat.code))
+  connect({ t: "join", code: seat.code, name: myName(), token: seat.token });
