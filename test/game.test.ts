@@ -232,6 +232,6 @@ test("關閉 AI 評審：不呼叫評審，對戰模式改用投票", async () =
     await a.until("投票", () => a.state.votes[b.id] === a.id);
     a.send({ t: "next" });
     await a.until("總結", () => a.state.phase === "final");
-    assert.equal(a.state.players.find((p) => p.id === a.id)!.mvp, 1);
+    assert.equal(a.state.players.find((p) => p.id === a.id)!.score, 1);
   } finally { close(); }
 });

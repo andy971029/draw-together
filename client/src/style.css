@@ -1,7 +1,7 @@
 /* 主題：切割墊上的紙。綠色墊子、白紙、紅色裁切線。 */
 :root {
-  --mat: #1d5448; --mat-line: rgba(255,255,255,.08); --paper: #fff; --ink: #1c2b27; --muted: #5a6b66;
-  --line: #ccd6d2; --cut: #d63c22; --sun: #ffd23f;
+  --mat: #1d5448; --mat-line: rgba(255,255,255,.08); --paper: #fdf7e6; --ink: #1c2b27; --muted: #5a6b66;
+  --line: #cfd0c2; --cut: #d63c22; --sun: #ffd23f;
   font-family: "Noto Sans TC", "Microsoft JhengHei UI", "PingFang TC", system-ui, sans-serif;
   color: var(--ink); line-height: 1.5;
 }
@@ -32,7 +32,7 @@ button:disabled { cursor: default; }
 
 /* 首頁 */
 .logo { display: flex; gap: 4px; }
-.logo span { display: grid; place-items: center; width: clamp(56px, 16vw, 104px); height: clamp(76px, 22vw, 144px); background: #fff; font-size: clamp(38px, 11vw, 74px); font-weight: 900; line-height: 1; }
+.logo span { display: grid; place-items: center; width: clamp(56px, 16vw, 104px); height: clamp(76px, 22vw, 144px); background: var(--paper); font-size: clamp(38px, 11vw, 74px); font-weight: 900; line-height: 1; }
 .logo span:nth-child(2) { transform: translateY(8px) rotate(-3deg); }
 .logo span:nth-child(3) { background: var(--sun); transform: translateY(-6px); }
 .logo span:nth-child(4) { transform: rotate(2deg); }
@@ -60,13 +60,13 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .mode { display: grid; grid-template-columns: 84px 1fr; column-gap: 14px; align-content: start; text-align: left; padding: 14px; background: #fff; border: 2px solid var(--line); border-radius: 4px; }
 .mode .mini { grid-row: span 2; }
 .mode > span:last-child { font-size: 14px; color: var(--muted); }
-.mode[aria-pressed=true] { border-color: var(--ink); background: #fff6d6; }
+.mode[aria-pressed=true] { border-color: var(--ink); background: #ffe99c; }
 .mode[aria-pressed=true] > span:last-child { color: var(--ink); }
 .mini { position: relative; display: block; width: 84px; height: 56px; }
 .mini i { position: absolute; background: #fff; border: 1.5px solid var(--ink); }
 .mini.coop i { border: 1px dashed var(--cut); }
 .mini.coop { outline: 2px solid var(--ink); }
-.mini.versus i { background-clip: content-box; padding: 2px; border-width: 2px; }
+.mini.versus i { border-width: 2px; transform: scale(.78); }
 .mini i.mine { background: var(--sun); }
 .choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .choice > span { width: 5em; font-weight: 700; }
@@ -93,8 +93,8 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .topic-panel h3 { margin: 0; font-size: 16px; }
 .topics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .topics[hidden] { display: none; }
-.topics li { padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
-.topics.mine li { display: flex; align-items: center; padding: 0 0 0 10px; border-color: var(--ink); background: #fff6d6; }
+.topics li { background: #fff; padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
+.topics.mine li { display: flex; align-items: center; padding: 0 0 0 10px; border-color: var(--ink); background: #ffe99c; }
 .topics.mine button { width: 36px; height: 36px; border: 0; background: none; font-size: 20px; line-height: 1; }
 
 /* 作畫 */
@@ -107,7 +107,7 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .stage { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; overflow: hidden; }
 .stage canvas { touch-action: none; cursor: crosshair; background: #fff; }
 .stage.locked { opacity: .6; pointer-events: none; }
-.dock { width: 100%; max-width: 1200px; background: #fff; border-radius: 4px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: space-between; align-items: center; }
+.dock { width: 100%; max-width: 1200px; background: var(--paper); border-radius: 4px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: space-between; align-items: center; }
 .tools, .dock-side, .swatches, .sizes, .actions, .people { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tools { gap: 8px 18px; }
 .dock-side { gap: 8px 16px; }
@@ -141,7 +141,7 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .side { display: grid; gap: 16px; }
 .side .foot p { color: #fff; }
 .verdict { display: grid; gap: 18px; padding: 20px; }
-.demo { padding: 6px 10px; background: #fff0c2; font-size: 14px; }
+.demo { padding: 6px 10px; background: #ffe99c; font-size: 14px; }
 .score { display: grid; grid-template-columns: 72px 1fr; gap: 12px; }
 .score + .score { border-top: 1px solid var(--line); padding-top: 18px; }
 .total { font-size: 44px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }

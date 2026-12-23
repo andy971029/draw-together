@@ -235,7 +235,11 @@ export class Room {
     const tally = new Map<string, number>();
     for (const target of this.votes.values()) tally.set(target, (tally.get(target) ?? 0) + 1);
     const top = Math.max(0, ...tally.values());
-    for (const p of this.players) if (top && tally.get(p.id) === top) p.mvp++;
+    for (const p of this.players) {
+      if (top && tally.get(p.id) === top) p.mvp++;
+      // 各畫各的沒有 AI 評審時，得票數就是分數
+      if (!coop && !this.settings.ai) p.score += tally.get(p.id) ?? 0;
+    }
   }
 
   private queuePeek(owner: Player, from: number) {

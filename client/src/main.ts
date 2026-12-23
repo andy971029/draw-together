@@ -68,6 +68,16 @@ function leave() {
   goHome();
 }
 
+/** 有人加入時通知；頁面在背景時連分頁標題一起換掉 */
+const TITLE = document.title;
+function announce(names: string[]) {
+  if (!names.length) return;
+  const text = `${names.join("、")} 加入房間了`;
+  toast(text);
+  if (document.hidden) document.title = `${text}｜${TITLE}`;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) document.title = TITLE; });
+
 function receive(m: ServerMsg) {
   switch (m.t) {
     case "joined":
@@ -77,6 +87,7 @@ function receive(m: ServerMsg) {
       history.replaceState(null, "", `#${m.code}`);
       break;
     case "state":
+      if (state) announce(m.state.players.filter((p) => p.id !== me && !state!.players.some((x) => x.id === p.id)).map((p) => p.name));
       state = m.state;
       deadline = performance.now() + state.remainingMs;
       render();
@@ -145,7 +156,7 @@ function homeView(): Node[] {
   return [
     h("h1", { class: "logo", "aria-label": "一人畫一塊" }, ...[..."一人畫一塊"].map((c) => h("span", { "aria-hidden": "true" }, c))),
     h("form", { class: "sheet home", onsubmit: join },
-      h("p", { class: "lead" }, "2 到 6 人，一張畫布切開來畫。拼回去之後，讓 AI 評審打分數。"),
+      h("p", { class: "lead" }, "最多 6 人畫畫 | AI 評審打分數"),
       h("label", { for: "name" }, "你的名字"), name,
       ...(invited ? [joinRow, create] : [create, joinRow])),
   ];
@@ -183,7 +194,7 @@ function lobbyView(): Node[] {
       ...(s.settings.mode === "coop" ? [choices("查看鄰居", "peek", [["none", "看不到"], ["edge", "看邊邊"], ["all", "看全部"]])] : []),
       choices("回合", "rounds", ROUNDS.map((v) => [v, `${v} 回合`])),
       choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])),
-      choices("AI 評審", "ai", [[true, "開啟"], [false, "關閉，用投票"]]));
+      choices("AI 評審", "ai", [[true, "開啟"], [false, "關閉"]]));
     const enough = s.players.length >= MIN_PLAYERS;
     if (host) foot.replaceChildren(h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start", topics: customTopics() }) }, enough ? "開始作畫" : "再等 1 個人就能開始"));
     else {
@@ -264,14 +275,14 @@ function download() {
 }
 
 function resultView(): Node[] {
-  const s = state!, voting = s.settings.mode === "coop" || !s.settings.ai;
+  const s = state!, coop = s.settings.mode === "coop", voting = coop || !s.settings.ai;
   const tags = new Map<string, HTMLElement>();
   const pieces = s.cells.map((c, i) => {
     const tag = h("span", { class: "tag" });
     tags.set(c.playerId, tag);
     const mid = { x: c.rect.x + c.rect.w / 2 - BOARD.w / 2, y: c.rect.y + c.rect.h / 2 - BOARD.h / 2 };
     return h("button", {
-      class: "piece", disabled: !voting || c.playerId === me, "aria-label": voting ? `投 ${c.name} 為本回合 MVP` : c.name,
+      class: "piece", disabled: !voting || c.playerId === me, "aria-label": voting ? `投 ${c.name} 一票` : c.name,
       onclick: () => send({ t: "vote", target: c.playerId }),
       style: {
         left: `${(c.rect.x / BOARD.w) * 100}%`, top: `${(c.rect.y / BOARD.h) * 100}%`, width: `${(c.rect.w / BOARD.w) * 100}%`, height: `${(c.rect.h / BOARD.h) * 100}%`,
@@ -297,7 +308,7 @@ function resultView(): Node[] {
       shown = key;
       verdict.replaceChildren(...(s.phase === "judging" ? [h("p", { class: "thinking" }, "評審正在端詳作品…")]
         : s.judgeError ? [h("p", {}, s.judgeError)]
-        : !j ? [h("p", {}, "這場沒有 AI 評審，由大家投票決定。")]
+        : !j ? [h("p", {}, coop ? "這場不打分數，純好玩！" : "這場由大家投票決定勝負。")]
         : [
           ...(j.demo ? [h("p", { class: "demo" }, "示範模式：分數是隨機的，不是 AI 評分。")] : []),
           ...[...j.items].sort((a, b) => b.total - a.total).map((it) => {
@@ -321,14 +332,15 @@ function resultView(): Node[] {
     h("header", { class: "topic" }, h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic))),
     h("div", { class: "result-grid" },
       h("div", {}, h("div", { class: `board ${s.settings.mode}` }, ...pieces),
-        voting && h("p", { class: "hint" }, "點一塊你最喜歡的，投給本回合 MVP。")),
+        voting && h("p", { class: "hint" }, coop ? "點一塊你最喜歡的，投給本回合 MVP。" : "點一張你最喜歡的，投他一票。")),
       h("div", { class: "side" }, verdict, foot)),
   ];
 }
 
 function finalView(): Node[] {
   const s = state!, coop = s.settings.mode === "coop", foot = h("div", { class: "foot" });
-  const byVote = coop || !s.settings.ai, points = (p: RoomState["players"][number]) => (byVote ? p.mvp : p.score);
+  // 合作看 MVP 次數；各畫各的看分數，沒有 AI 評審時分數就是得票數
+  const unit = coop ? "次" : s.settings.ai ? "分" : "票", points = (p: RoomState["players"][number]) => (coop ? p.mvp : p.score);
   const scored = s.history.filter((x) => x.teamScore !== null);
   const avg = scored.length ? Math.round(scored.reduce((n, x) => n + x.teamScore!, 0) / scored.length) : null;
   const ranked = [...s.players].sort((a, b) => points(b) - points(a));
@@ -339,11 +351,11 @@ function finalView(): Node[] {
     h("button", { class: "btn", onclick: leave }, "離開房間"));
   return [
     h("section", { class: "sheet final" },
-      h("h1", {}, coop && avg !== null ? `全隊平均 ${avg} 分` : winners ? `${winners} ${byVote ? "拿下 MVP" : "獲勝"}` : "收工"),
+      h("h1", {}, coop && avg !== null ? `全隊平均 ${avg} 分` : winners ? `${winners} ${coop ? "拿下 MVP" : "獲勝"}` : "收工"),
       coop && h("ol", { class: "history" }, ...s.history.map((x) => h("li", {}, h("span", {}, x.topic), s.settings.ai && h("b", {}, x.teamScore === null ? "未評分" : `${x.teamScore} 分`)))),
-      byVote && h("h2", {}, "MVP 次數"),
+      coop && h("h2", {}, "MVP 次數"),
       h("ul", { class: "ranking" }, ...ranked.map((p) => h("li", {},
-        h("em", {}, String(rank(points(p)))), dot(p.color), h("span", {}, p.name), h("b", {}, byVote ? `${p.mvp} 次` : `${p.score} 分`)))),
+        h("em", {}, String(rank(points(p)))), dot(p.color), h("span", {}, p.name), h("b", {}, `${points(p)} ${unit}`)))),
       foot),
   ];
 }
