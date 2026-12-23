@@ -1,6 +1,6 @@
 import {
   BOARD, MAX_PLAYERS, PROTOCOL, MIN_PLAYERS, ROUNDS, SECONDS, drawCell, layout,
-  type ClientMsg, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
+  type ClientMsg, type Difficulty, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
 } from "../../shared/game.ts";
 import { h, toast } from "./dom.ts";
 import { DrawPad } from "./draw.ts";
@@ -10,6 +10,8 @@ const MODES: Record<Mode, { name: string; desc: string }> = {
   coop: { name: "合作拼圖", desc: "同一張圖一人畫一塊，只看得到鄰居的邊，最後拼起來給全隊打分數。" },
   versus: { name: "各畫各的", desc: "每人在自己的格子畫完整的題目，各自拿分數，比總分。" },
 };
+
+const DIFFICULTIES: [Difficulty, string][] = [["easy", "簡單：常見的單一東西"], ["hard", "困難：少見的東西或場景"]];
 
 // ---------- 連線 ----------
 // 發布到 GitHub Pages 時由 client/.env.pages 指定後端；本機則連同一台主機
@@ -165,15 +167,16 @@ function lobbyView(): Node[] {
         : h("li", { class: "empty" }, "空位");
     }));
     const n = Math.max(MIN_PLAYERS, s.players.length);
-    const choices = (label: string, list: number[], cur: number, unit: string, key: "rounds" | "seconds") =>
+    const choices = <K extends "difficulty" | "rounds" | "seconds">(label: string, key: K, list: [Settings[K], string][]) =>
       h("div", { class: "choice", role: "group", "aria-label": label }, h("span", {}, label),
-        ...list.map((v) => h("button", { class: "chip", disabled: !host, "aria-pressed": String(v === cur), onclick: () => set({ [key]: v }) }, `${v} ${unit}`)));
+        ...list.map(([v, text]) => h("button", { class: "chip", disabled: !host, "aria-pressed": String(v === s.settings[key]), onclick: () => set({ [key]: v }) }, text)));
     settings.replaceChildren(
       h("div", { class: "modes", role: "group", "aria-label": "玩法" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
         h("button", { class: "mode", disabled: !host, "aria-pressed": String(s.settings.mode === m), onclick: () => set({ mode: m }) },
           miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
-      choices("回合", ROUNDS, s.settings.rounds, "回合", "rounds"),
-      choices("作畫時間", SECONDS, s.settings.seconds, "秒", "seconds"));
+      choices("題目難度", "difficulty", DIFFICULTIES),
+      choices("回合", "rounds", ROUNDS.map((v) => [v, `${v} 回合`])),
+      choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])));
     const enough = s.players.length >= MIN_PLAYERS;
     foot.replaceChildren(host
       ? h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start" }) }, enough ? "開始作畫" : "再等 1 個人就能開始")

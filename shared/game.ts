@@ -12,11 +12,12 @@ export const ROUNDS = [1, 3, 5, 8];
 export const SECONDS = [45, 60, 90, 120];
 
 export type Mode = "coop" | "versus";
+export type Difficulty = "easy" | "hard";
 export type Phase = "lobby" | "drawing" | "judging" | "result" | "final";
 export interface Rect { x: number; y: number; w: number; h: number }
 /** pts 是攤平的 [x0,y0,x1,y1,...]，使用整張畫板的座標 */
 export interface Stroke { color: string; size: number; pts: number[] }
-export interface Settings { mode: Mode; rounds: number; seconds: number }
+export interface Settings { mode: Mode; difficulty: Difficulty; rounds: number; seconds: number }
 export interface Cell { playerId: string; name: string; color: string; rect: Rect }
 
 export interface ScoreItem {

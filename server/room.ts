@@ -24,7 +24,7 @@ export class Room {
   emptySince: number | null = null;
   private judge: Judge;
   private phase: Phase = "lobby";
-  private settings: Settings = { mode: "coop", rounds: 3, seconds: 90 };
+  private settings: Settings = { mode: "coop", difficulty: "easy", rounds: 3, seconds: 90 };
   private hostId = "";
   private round = 0;
   private topic = "";
@@ -99,8 +99,8 @@ export class Room {
       case "settings": {
         if (!isHost || this.phase !== "lobby") return;
         const s = { ...this.settings, ...m.settings }; // 只送有變動的欄位，連點時才不會互相蓋掉
-        if (!["coop", "versus"].includes(s.mode) || !ROUNDS.includes(s.rounds) || !SECONDS.includes(s.seconds)) return;
-        this.settings = { mode: s.mode, rounds: s.rounds, seconds: s.seconds };
+        if (!["coop", "versus"].includes(s.mode) || !["easy", "hard"].includes(s.difficulty) || !ROUNDS.includes(s.rounds) || !SECONDS.includes(s.seconds)) return;
+        this.settings = { mode: s.mode, difficulty: s.difficulty, rounds: s.rounds, seconds: s.seconds };
         return this.sync();
       }
       case "start":
@@ -162,7 +162,7 @@ export class Room {
   private startRound() {
     this.dropOffline();
     this.round++;
-    this.topic = pickTopic(this.settings.mode, this.usedTopics);
+    this.topic = pickTopic(this.settings.difficulty, this.usedTopics);
     this.judgement = null;
     this.judgeError = null;
     this.judgeTries = 0;

@@ -7,6 +7,7 @@ import { BOARD, PROTOCOL, layout, viewRect, visibleParts, type ClientMsg, type M
 import { createApp } from "../server/app.ts";
 import { renderPng, toItem, type Judge } from "../server/judge.ts";
 import { cleanStroke } from "../server/room.ts";
+import { TOPICS, pickTopic } from "../server/topics.ts";
 
 test("合作模式的切割剛好填滿畫板且不重疊", () => {
   for (let n = 2; n <= 6; n++) {
@@ -47,6 +48,14 @@ test("總分由程式加權，超出範圍的分數會被夾住", () => {
   assert.equal(toItem("versus", "a", { relevance: 8, completeness: 5, creativity: 10 }, "").total, 80);
 });
 
+test("題庫沒有重複，整輪出完前不會出到同一題", () => {
+  const all = [...TOPICS.easy, ...TOPICS.hard];
+  assert.equal(new Set(all).size, all.length);
+  const used = new Set<string>();
+  assert.equal(new Set(TOPICS.easy.map(() => pickTopic("easy", used))).size, TOPICS.easy.length);
+  assert.ok(TOPICS.easy.includes(pickTopic("easy", used)));
+});
+
 class Client {
   ws: WebSocket; id = ""; token = ""; state!: RoomState; msgs: ServerMsg[] = [];
   constructor(port: number) {
@@ -77,11 +86,12 @@ async function setup(judge: Judge, mode: Mode, n: number) {
     await c.until("加入", () => !!c.state);
     all.push(c);
   }
-  all[0].send({ t: "settings", settings: { mode } });
+  all[0].send({ t: "settings", settings: { mode, difficulty: "hard" } });
   all[0].send({ t: "settings", settings: { rounds: 1, seconds: 45 } }); // 不等回應就連續送，兩次都要生效
   all[0].send({ t: "start" });
   for (const c of all) await c.until("開始", () => c.state.phase === "drawing");
-  assert.deepEqual(all[0].state.settings, { mode, rounds: 1, seconds: 45 });
+  assert.deepEqual(all[0].state.settings, { mode, difficulty: "hard", rounds: 1, seconds: 45 });
+  assert.ok(TOPICS.hard.includes(all[0].state.topic));
   const close = () => { for (const c of all) c.ws.terminate(); app.close(); };
   return { port, all, close };
 }
