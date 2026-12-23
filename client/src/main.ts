@@ -184,10 +184,15 @@ function lobbyView(): Node[] {
     const n = Math.max(MIN_PLAYERS, s.players.length);
     const choices = <K extends Exclude<keyof Settings, "mode">>(label: string, key: K, list: [Settings[K], string][], extra?: Node) =>
       h("div", { class: "choice", role: "group", "aria-label": label }, h("span", {}, label),
-        ...list.map(([v, text]) => h("button", { class: "chip", disabled: !host, "aria-pressed": String(v === s.settings[key]), onclick: () => set({ [key]: v }) }, text)), extra);
+        // 只有房主看得到按鈕，其他人只看到目前的設定值，才不會以為可以點
+        ...(!host ? [h("strong", { class: "value" }, list.find(([v]) => v === s.settings[key])?.[1])] : list.map(([v, text]) => h("button", { class: "chip", "aria-pressed": String(v === s.settings[key]), onclick: () => set({ [key]: v }) }, text))), extra);
+    const now = s.settings.mode;
+    settings.className = host ? "settings" : "settings readonly";
     settings.replaceChildren(
-      h("div", { class: "modes", role: "group", "aria-label": "玩法" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
-        h("button", { class: "mode", disabled: !host, "aria-pressed": String(s.settings.mode === m), onclick: () => set({ mode: m }) },
+      !host ? h("h2", {}, `房主 ${hostName()} 正在設定這場遊戲`) : "",
+      !host ? h("div", { class: "mode" }, miniLayout(now, n), h("b", {}, MODES[now].name), h("span", {}, MODES[now].desc))
+      : h("div", { class: "modes", role: "group", "aria-label": "玩法" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
+        h("button", { class: "mode", "aria-pressed": String(s.settings.mode === m), onclick: () => set({ mode: m }) },
           miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
       choices("題目難度", "difficulty", [["easy", DIFFICULTY_NAMES.easy], ["hard", DIFFICULTY_NAMES.hard]],
         h("button", { class: "chip bank", onclick: () => openTopics(state!.settings.difficulty) }, "題庫")),
