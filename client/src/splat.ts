@@ -83,7 +83,7 @@ export function showSplat(app: HTMLElement, s: Splat, color: string): void {
   const size = Math.ceil(sh.R * 11), dpr = Math.min(2, window.devicePixelRatio || 1);
   const canvas = h("canvas", {
     // 紙上用色彩相乘，底下的字仍然看得清楚；深色墊子上則直接蓋上去
-    class: el === app ? "splat" : "splat on-paper", "aria-hidden": "true",
+    class: el.closest(".sheet, .piece") ? "splat on-paper" : "splat", "aria-hidden": "true",
     style: { left: `${box.left - base.left + s.x * box.width - size / 2}px`, top: `${box.top - base.top + s.y * box.height - size / 2}px`, width: `${size}px`, height: `${size}px` },
   });
   canvas.width = canvas.height = size * dpr;

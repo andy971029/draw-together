@@ -268,14 +268,14 @@ test("關閉 AI 評審：不呼叫評審，對戰模式改用投票", async () =
   } finally { close(); }
 });
 
-test("噴濺只在等候室轉送給其他人，並帶上裝置種類", async () => {
+test("噴濺會轉送給其他人，但不打擾正在畫圖的人，並帶上裝置種類", async () => {
   const app = createApp(async () => assert.fail()).listen(0);
   await once(app, "listening");
-  const port = (app.address() as AddressInfo).port, a = new Client(port), b = new Client(port);
+  const port = (app.address() as AddressInfo).port, a = new Client(port), b = new Client(port), c = new Client(port);
   const got = (c: Client) => c.msgs.filter((m) => m.t === "splat");
   const splat = { anchor: "seat-0", x: 0.5, y: 0.25, seed: 42 };
   try {
-    await Promise.all([once(a.ws, "open"), once(b.ws, "open")]);
+    await Promise.all([a, b, c].map((x) => once(x.ws, "open")));
     a.send({ t: "create", name: "A", device: "mobile" });
     await a.until("開房", () => !!a.state);
     b.send({ t: "join", code: a.state.code, name: "B" });
@@ -285,12 +285,24 @@ test("噴濺只在等候室轉送給其他人，並帶上裝置種類", async ()
     await b.until("噴濺", () => got(b).length === 1);
     assert.deepEqual(got(b)[0], { t: "splat", from: a.id, splat });
     assert.equal(got(a).length, 0);
+    a.send({ t: "settings", settings: { ai: false } });
     a.send({ t: "start" });
     await a.until("開始", () => a.state.phase === "drawing");
     b.send({ t: "splat", splat });
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(got(a).length, 0);
-  } finally { a.ws.terminate(); b.ws.terminate(); app.close(); }
+    // 中途加入、在旁邊等的人：自己可以噴，但不會送給正在畫的人
+    c.send({ t: "join", code: a.state.code, name: "C" });
+    await c.until("等待", () => !!c.state);
+    c.send({ t: "splat", splat });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(got(a).length + got(c).length, 0);
+    finish([a, b]);
+    await a.until("結果", () => a.state.phase === "result");
+    b.send({ t: "splat", splat });
+    await a.until("結算時的噴濺", () => got(a).length === 1);
+    await c.until("等待的人也看得到", () => got(c).length === 1);
+  } finally { a.ws.terminate(); b.ws.terminate(); c.ws.terminate(); app.close(); }
 });
 
 test("拒絕不合法的噴濺位置", () => {

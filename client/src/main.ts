@@ -97,7 +97,7 @@ function receive(m: ServerMsg) {
       break;
     case "splat": {
       const from = state?.players.find((p) => p.id === m.from);
-      if (from && state!.phase === "lobby") showSplat(app, m.splat, from.color);
+      if (from && !pad) showSplat(app, m.splat, from.color);
       break;
     }
     case "own": pad?.setOwn(m.strokes); break;
@@ -143,6 +143,13 @@ const dot = (color: string) => h("i", { class: "dot", style: { "--c": color } })
 const wave = (text: string) => h("p", { class: "wave", role: "img", "aria-label": text },
   ...[...text].map((c, i) => h("span", { "aria-hidden": "true", style: { "--i": String(i) } }, c)));
 
+/** 內容沒變就不重建，否則每次有人投票或改設定，波浪都會從頭開始 */
+function fill(el: HTMLElement, key: string, make: () => Node[]) {
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.replaceChildren(...make());
+}
+
 /** 玩家代表色上面該用深色字還是白字，取對比較高的 */
 function textOn(color: string) {
   const lum = (hex: string) => {
@@ -177,11 +184,11 @@ function deviceIcon(device: Device) {
   return el;
 }
 
-// 在等候室點沒有功能的地方，會噴出自己顏色的顏料。
+// 除了正在畫圖的時候，點沒有功能的地方都會噴出自己顏色的顏料。
 // 掛在 #app 而不是 document：iOS 的 Safari 才會對一般區塊觸發 click
-let lastSplat = 0;
+let lastSplat = -Infinity;
 app.addEventListener("click", (e) => {
-  const mine = state?.phase === "lobby" && state.players.find((p) => p.id === me);
+  const mine = !pad && state?.players.find((p) => p.id === me);
   if (!mine || performance.now() - lastSplat < SPLAT_INTERVAL_MS) return;
   const at = locate(app, e);
   if (!at) return;
@@ -266,12 +273,9 @@ function lobbyView(): Node[] {
       choices("AI 評審", "ai", [[true, "開啟"], [false, "關閉"]]));
     before = s.settings;
     const enough = s.players.length >= MIN_PLAYERS;
-    if (host) foot.replaceChildren(h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start", topics: customTopics() }) }, enough ? "開始作畫" : "再等 1 個人就能開始"));
-    else {
-      // 文字沒變就不重建，否則有人加入或改設定時波浪會從頭開始
-      const text = `等 ${hostName()} 按下開始...`;
-      if (foot.firstElementChild?.getAttribute("aria-label") !== text) foot.replaceChildren(wave(text));
-    }
+    fill(foot, `${host}|${enough}|${hostName()}`, () => [host
+      ? h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start", topics: customTopics() }) }, enough ? "開始作畫" : "再等 1 個人就能開始")
+      : wave(`等 ${hostName()} 按下開始...`)]);
   };
   return [
     h("header", { class: "bar" }, h("button", { class: "link", onclick: leave }, "離開房間")),
@@ -301,7 +305,7 @@ function drawView(): Node[] {
   requestAnimationFrame(tick);
   const head = h("header", { class: "topic" },
     h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic)));
-  if (!cell) return [(head.append(clock), head), h("section", { class: "sheet wait" }, h("p", {}, "這回合已經開始，下一回合就會有你的一塊。")), people];
+  if (!cell) return [(head.append(clock), head), h("section", { class: "sheet wait", "data-anchor": "wait" }, h("p", {}, "這回合已經開始，下一回合就會有你的一塊。")), people];
   pad = new DrawPad(cell, s.cells, s.settings, send);
   if (s.settings.mode === "coop") head.append(h("div", { class: "where" },
     h("span", { class: "mini coop", role: "img", "aria-label": "你在整張畫裡的位置" }, ...s.cells.map((c) => h("i", {
@@ -355,14 +359,14 @@ function resultView(): Node[] {
     heart.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5C5.5 15.6 2.5 12.3 2.5 8.5A4.9 4.9 0 0 1 12 6.9a4.9 4.9 0 0 1 9.5 1.6c0 3.8-3 7.1-9.5 12z"/></svg><b></b>';
     hearts.set(c.playerId, heart);
     return h("div", {
-      class: "piece",
+      class: "piece", "data-anchor": `piece-${c.playerId}`,
       style: {
         left: `${(c.rect.x / BOARD.w) * 100}%`, top: `${(c.rect.y / BOARD.h) * 100}%`, width: `${(c.rect.w / BOARD.w) * 100}%`, height: `${(c.rect.h / BOARD.h) * 100}%`,
         "--dx": `${Math.sign(mid.x) * 14}%`, "--dy": `${mid.y ? Math.sign(mid.y) * 14 : (i % 2 ? 7 : -7)}%`, "--r": `${i % 2 ? 4 : -5}deg`, "--c": c.color,
       },
     }, h("canvas", { "data-player": c.playerId }), h("div", { class: "caption" }, tag, voting && heart));
   });
-  const verdict = h("section", { class: "sheet verdict", "aria-live": "polite" }), foot = h("div", { class: "foot" });
+  const verdict = h("section", { class: "sheet verdict", "data-anchor": "verdict", "aria-live": "polite" }), foot = h("div", { class: "foot" });
   requestAnimationFrame(paintBoard);
   let shown = "";
   update = () => {
@@ -396,12 +400,12 @@ function resultView(): Node[] {
         ]));
     }
     const last = s.round >= s.settings.rounds;
-    foot.replaceChildren(
+    fill(foot, `${s.phase}|${isHost()}|${hostName()}|${s.judgeError}|${s.canRetry}`, () => [
       h("button", { class: "btn", onclick: download }, "下載這張圖"),
       ...(s.phase !== "result" ? [] : isHost() ? [
         ...(s.judgeError && s.canRetry ? [h("button", { class: "btn", onclick: () => send({ t: "retry" }) }, "重新評分")] : []),
         h("button", { class: "btn primary", onclick: () => send({ t: "next" }) }, last ? "看總結" : "下一回合"),
-      ] : [h("p", {}, `等 ${hostName()} 繼續。`)]));
+      ] : [wave(`等 ${hostName()} 繼續...`)])]);
   };
   return [
     h("header", { class: "topic" }, h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic))),
@@ -421,15 +425,15 @@ function finalView(): Node[] {
   const ranked = [...s.players].sort((a, b) => points(b) - points(a));
   const rank = (v: number) => 1 + ranked.filter((p) => points(p) > v).length;
   const winners = ranked.filter((p) => points(p) > 0 && rank(points(p)) === 1).map((p) => p.name).join("、");
-  update = () => foot.replaceChildren(
-    isHost() ? h("button", { class: "btn primary", onclick: () => send({ t: "lobby" }) }, "回房間再玩一場") : h("p", {}, `等 ${hostName()} 再開一場。`),
-    h("button", { class: "btn", onclick: leave }, "離開房間"));
+  update = () => fill(foot, `${isHost()}|${hostName()}`, () => [
+    isHost() ? h("button", { class: "btn primary", onclick: () => send({ t: "lobby" }) }, "回房間再玩一場") : wave(`等 ${hostName()} 再開一場...`),
+    h("button", { class: "btn", onclick: leave }, "離開房間")]);
   return [
-    h("section", { class: "sheet final" },
+    h("section", { class: "sheet final", "data-anchor": "final" },
       h("h1", {}, coop && avg !== null ? `全隊平均 ${avg} 分` : winners ? `${winners} ${coop ? "拿下 MVP" : "獲勝"}` : "收工"),
       coop && h("ol", { class: "history" }, ...s.history.map((x) => h("li", {}, h("span", {}, x.topic), s.settings.ai && h("b", {}, x.teamScore === null ? "未評分" : `${x.teamScore} 分`)))),
       coop && h("h2", {}, "MVP 次數"),
-      h("ul", { class: "ranking" }, ...ranked.map((p) => h("li", { "data-who": p.id },
+      h("ul", { class: "ranking" }, ...ranked.map((p) => h("li", { "data-who": p.id, "data-anchor": `rank-${p.id}` },
         h("em", {}, String(rank(points(p)))), dot(p.color), h("span", {}, p.name), ...badges(), deviceIcon(p.device), h("b", {}, `${points(p)} ${unit}`)))),
       foot),
   ];

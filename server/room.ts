@@ -115,9 +115,10 @@ export class Room {
       case "splat": {
         const splat = cleanSplat(m.splat), now = Date.now();
         // 網路會讓訊息擠在一起抵達，所以門檻比網頁端的間隔寬鬆
-        if (this.phase !== "lobby" || !splat || now - p.lastSplat < SPLAT_INTERVAL_MS / 3) return;
+        const drawing = (x: Player) => this.phase === "drawing" && !!this.cellOf(x.id); // 正在畫的人不受干擾
+        if (drawing(p) || !splat || now - p.lastSplat < SPLAT_INTERVAL_MS / 3) return;
         p.lastSplat = now;
-        for (const x of this.online) if (x !== p) x.send!({ t: "splat", from: p.id, splat });
+        for (const x of this.online) if (x !== p && !drawing(x)) x.send!({ t: "splat", from: p.id, splat });
         return;
       }
       case "start":
