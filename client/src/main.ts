@@ -346,19 +346,21 @@ function download() {
 
 function resultView(): Node[] {
   const s = state!, coop = s.settings.mode === "coop", voting = coop || !s.settings.ai;
-  const tags = new Map<string, HTMLElement>();
+  const tags = new Map<string, HTMLElement>(), hearts = new Map<string, HTMLButtonElement>();
   const pieces = s.cells.map((c, i) => {
     const tag = h("span", { class: "tag", "data-who": c.playerId });
     tags.set(c.playerId, tag);
     const mid = { x: c.rect.x + c.rect.w / 2 - BOARD.w / 2, y: c.rect.y + c.rect.h / 2 - BOARD.h / 2 };
-    return h("button", {
-      class: "piece", disabled: !voting || c.playerId === me, "aria-label": voting ? `投 ${c.name} 一票` : c.name,
-      onclick: () => send({ t: "vote", target: c.playerId }),
+    const heart = h("button", { class: "heart", disabled: c.playerId === me, onclick: () => send({ t: "vote", target: c.playerId }) });
+    heart.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5C5.5 15.6 2.5 12.3 2.5 8.5A4.9 4.9 0 0 1 12 6.9a4.9 4.9 0 0 1 9.5 1.6c0 3.8-3 7.1-9.5 12z"/></svg><b></b>';
+    hearts.set(c.playerId, heart);
+    return h("div", {
+      class: "piece",
       style: {
         left: `${(c.rect.x / BOARD.w) * 100}%`, top: `${(c.rect.y / BOARD.h) * 100}%`, width: `${(c.rect.w / BOARD.w) * 100}%`, height: `${(c.rect.h / BOARD.h) * 100}%`,
         "--dx": `${Math.sign(mid.x) * 14}%`, "--dy": `${mid.y ? Math.sign(mid.y) * 14 : (i % 2 ? 7 : -7)}%`, "--r": `${i % 2 ? 4 : -5}deg`, "--c": c.color,
       },
-    }, h("canvas", { "data-player": c.playerId }), tag);
+    }, h("canvas", { "data-player": c.playerId }), h("div", { class: "caption" }, tag, voting && heart));
   });
   const verdict = h("section", { class: "sheet verdict", "aria-live": "polite" }), foot = h("div", { class: "foot" });
   requestAnimationFrame(paintBoard);
@@ -369,8 +371,11 @@ function resultView(): Node[] {
       const n = Object.values(s.votes).filter((v) => v === c.playerId).length;
       const item = j?.items.find((x) => x.playerId === c.playerId);
       const tag = tags.get(c.playerId)!;
-      tag.replaceChildren(h("b", {}, c.name), ...badges(), deviceIcon(c.device), `${item ? ` ${item.total} 分` : ""}${n ? ` ♥${n}` : ""}`);
-      tag.parentElement!.classList.toggle("voted", s.votes[me] === c.playerId);
+      tag.replaceChildren(h("b", {}, c.name), ...badges(), deviceIcon(c.device), item ? ` ${item.total} 分` : "");
+      const heart = hearts.get(c.playerId)!, given = s.votes[me] === c.playerId;
+      heart.setAttribute("aria-pressed", String(given));
+      heart.setAttribute("aria-label", `${c.playerId === me ? "你的得票數" : given ? `收回給 ${c.name} 的愛心` : `給 ${c.name} 愛心`}，目前 ${n} 票`);
+      heart.querySelector("b")!.textContent = String(n);
     }
     // 只在內容真的改變時更新，投票不會讓分數動畫重播
     const key = `${s.phase}|${s.judgeError}|${!!j}`;
@@ -402,7 +407,7 @@ function resultView(): Node[] {
     h("header", { class: "topic" }, h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic))),
     h("div", { class: "result-grid" },
       h("div", {}, h("div", { class: `board ${s.settings.mode}` }, ...pieces),
-        voting && h("p", { class: "hint" }, coop ? "點一塊你最喜歡的，投給本回合 MVP。" : "點一張你最喜歡的，投他一票。")),
+        voting && h("p", { class: "hint" }, coop ? "把愛心給你最喜歡的一塊，選出本回合 MVP。" : "把愛心給你最喜歡的一張。")),
       h("div", { class: "side" }, verdict, foot)),
   ];
 }

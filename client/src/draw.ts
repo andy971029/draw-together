@@ -12,6 +12,13 @@ const WHITE = "#ffffff";
 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei UI", "PingFang TC", sans-serif';
 
+/** 箭頭朝外是展開、朝內是摺疊 */
+function foldIcon(folded: boolean) {
+  const el = h("i", { class: "fold", "aria-hidden": "true" });
+  el.innerHTML = `<svg viewBox="0 0 16 16"><path d="${folded ? "M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" : "M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5"}"/></svg>`;
+  return el;
+}
+
 function overlap(a: Rect, b: Rect): Rect | null {
   const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
   const w = Math.min(a.x + a.w, b.x + b.w) - x, ht = Math.min(a.y + a.h, b.y + b.h) - y;
@@ -219,7 +226,7 @@ export class DrawPad {
         if (this.locked || this.current) return;
         this.toggle(cell);
         this.frame.querySelector<HTMLElement>(`[data-tab="${cell.playerId}"]`)?.focus({ preventScroll: true });
-      } }, ...text, h("span", { "aria-hidden": "true" }, folded ? "＋" : "－"));
+      } }, ...text, foldIcon(folded));
     }));
     this.canvas.style.width = `${this.view.w * k}px`;
     this.canvas.style.height = `${this.view.h * k}px`;

@@ -166,7 +166,8 @@ export class Room {
         // 合作模式選 MVP；沒有 AI 評審時，兩種玩法都靠投票
         if ((this.settings.mode !== "coop" && this.settings.ai) || (this.phase !== "judging" && this.phase !== "result")) return;
         if (m.target === p.id || !this.cellOf(m.target)) return;
-        this.votes.set(p.id, m.target);
+        if (this.votes.get(p.id) === m.target) this.votes.delete(p.id); // 再點一次收回
+        else this.votes.set(p.id, m.target);
         return this.sync();
     }
   }

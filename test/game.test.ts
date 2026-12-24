@@ -124,6 +124,10 @@ test("合作模式完整流程：偷看邊界、評分失敗重試、投票、�
     b.send({ t: "vote", target: a.id });
     await a.until("投票", () => Object.keys(a.state.votes).length > 0);
     assert.deepEqual(a.state.votes, { [b.id]: a.id });
+    b.send({ t: "vote", target: a.id });
+    await a.until("收回", () => !Object.keys(a.state.votes).length);
+    b.send({ t: "vote", target: a.id });
+    await a.until("重新投票", () => Object.keys(a.state.votes).length > 0);
     a.send({ t: "next" });
     await a.until("總結", () => a.state.phase === "final");
     assert.equal(a.state.history[0].teamScore, 50);
