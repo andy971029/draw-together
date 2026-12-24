@@ -26,7 +26,11 @@ export class DrawPad {
   private view: Rect;
   private send: (m: ClientMsg) => void;
   private strokes: Stroke[] = [];
-  private neighbors: Cell[];
+  private neighbors: Cell[] = [];
+  private mine: Cell;
+  private cells: Cell[];
+  private settings: Settings;
+  private whole = true; // 「看全部」時是否顯示整張畫布；小螢幕預設放大自己的格子
   private peek = new Map<string, Stroke[]>();
   private current: Stroke | null = null;
   private pointer: number | null = null;
@@ -39,8 +43,12 @@ export class DrawPad {
 
   constructor(cell: Cell, cells: Cell[], settings: Settings, send: (m: ClientMsg) => void) {
     this.cell = cell.rect;
-    this.view = viewRect(settings.mode, settings.peek, cell.rect);
-    this.neighbors = this.view === this.cell ? [] : cells.filter((c) => c !== cell && overlap(c.rect, this.view));
+    this.mine = cell;
+    this.cells = cells;
+    this.settings = settings;
+    this.view = cell.rect;
+    this.whole = !this.canZoom();
+    this.updateView();
     this.send = send;
     this.stage.append(this.canvas);
     this.observer.observe(this.stage);
@@ -50,6 +58,15 @@ export class DrawPad {
     this.canvas.addEventListener("pointercancel", this.up);
     window.addEventListener("keydown", this.key);
     this.renderTools();
+  }
+
+  private canZoom() {
+    return this.settings.mode === "coop" && this.settings.peek === "all" && Math.min(window.innerWidth, window.innerHeight) < 700;
+  }
+  private updateView() {
+    const { mode, peek } = this.settings;
+    this.view = viewRect(mode, peek === "all" && !this.whole ? "edge" : peek, this.cell);
+    this.neighbors = this.view === this.cell ? [] : this.cells.filter((c) => c !== this.mine && overlap(c.rect, this.view));
   }
 
   setOwn(strokes: Stroke[]) { this.strokes = strokes; this.queue(); }
@@ -230,7 +247,13 @@ export class DrawPad {
       h("div", { class: "actions" },
         h("button", { class: "tool", "aria-pressed": String(this.erasing), onclick: pick(() => { this.erasing = !this.erasing; }) }, "橡皮擦"),
         h("button", { class: "tool", onclick: () => this.undo() }, "復原"),
-        h("button", { class: "tool", onclick: () => this.clear() }, "全部清掉")),
+        h("button", { class: "tool", onclick: () => this.clear() }, "全部清掉"),
+        this.canZoom() && h("button", { class: "tool", onclick: pick(() => {
+          if (this.current) return;
+          this.whole = !this.whole;
+          this.updateView();
+          this.fit();
+        }) }, this.whole ? "放大我的" : "看全圖")),
     );
   }
 }

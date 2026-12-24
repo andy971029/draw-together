@@ -17,12 +17,13 @@ export type Mode = "coop" | "versus";
 export type Difficulty = "easy" | "hard";
 export type Peek = "none" | "edge" | "all"; // 合作模式中能看到鄰居多少畫布
 export type CustomTopics = Record<Difficulty, string[]>;
+export type Device = "mobile" | "desktop";
 export type Phase = "lobby" | "drawing" | "judging" | "result" | "final";
 export interface Rect { x: number; y: number; w: number; h: number }
 /** pts 是攤平的 [x0,y0,x1,y1,...]，使用整張畫板的座標 */
 export interface Stroke { color: string; size: number; pts: number[] }
 export interface Settings { mode: Mode; difficulty: Difficulty; peek: Peek; ai: boolean; rounds: number; seconds: number }
-export interface Cell { playerId: string; name: string; color: string; rect: Rect }
+export interface Cell { playerId: string; name: string; color: string; device: Device; rect: Rect }
 
 export interface ScoreItem {
   playerId: string | null; // null 代表全隊
@@ -33,7 +34,7 @@ export interface ScoreItem {
 export interface Judgement { demo: boolean; items: ScoreItem[] }
 
 export interface PlayerView {
-  id: string; name: string; color: string;
+  id: string; name: string; color: string; device: Device;
   online: boolean; done: boolean; score: number; mvp: number;
 }
 export interface RoomState {
@@ -46,9 +47,14 @@ export interface RoomState {
   history: { round: number; topic: string; teamScore: number | null }[];
 }
 
+/** 等候室的噴濺效果。x、y 是在 anchor 區塊內的比例位置；anchor 空字串代表整個頁面 */
+export interface Splat { anchor: string; x: number; y: number; seed: number }
+export const SPLAT_INTERVAL_MS = 90;
+
 export type ClientMsg =
-  | { t: "create"; name: string }
-  | { t: "join"; code: string; name: string; token?: string }
+  | { t: "create"; name: string; device?: Device }
+  | { t: "join"; code: string; name: string; device?: Device; token?: string }
+  | { t: "splat"; splat: Splat }
   | { t: "settings"; settings: Partial<Settings> }
   | { t: "start"; topics?: CustomTopics } | { t: "next" } | { t: "retry" } | { t: "lobby" } | { t: "leave" }
   | { t: "stroke"; stroke: Stroke } | { t: "undo" } | { t: "clear" }
@@ -58,6 +64,7 @@ export type ClientMsg =
 export interface PeekCell { playerId: string; from: number; strokes: Stroke[] }
 
 export type ServerMsg =
+  | { t: "splat"; from: string; splat: Splat }
   | { t: "joined"; code: string; id: string; token: string }
   | { t: "error"; message: string; fatal?: boolean }
   | { t: "state"; state: RoomState }

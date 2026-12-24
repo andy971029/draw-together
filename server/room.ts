@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  BOARD, MAX_CUSTOM_TOPICS, MAX_PLAYERS, MAX_STROKE_POINTS, MIN_PLAYERS, ROUNDS, SECONDS, TOPIC_LENGTH, layout, viewRect, visibleParts,
-  type Cell, type ClientMsg, type CustomTopics, type Difficulty, type Judgement, type Phase, type RoomState, type ServerMsg, type Settings, type Stroke,
+  BOARD, MAX_CUSTOM_TOPICS, MAX_PLAYERS, SPLAT_INTERVAL_MS, MAX_STROKE_POINTS, MIN_PLAYERS, ROUNDS, SECONDS, TOPIC_LENGTH, layout, viewRect, visibleParts,
+  type Cell, type ClientMsg, type CustomTopics, type Device, type Difficulty, type Judgement, type Phase, type RoomState, type ServerMsg, type Settings, type Splat, type Stroke,
 } from "../shared/game.ts";
 import { JudgeError, type Judge } from "./judge.ts";
 import { pickTopic } from "../shared/topics.ts";
@@ -14,7 +14,7 @@ const GRACE_MS = 900; // 時間到之後，等最後一筆送達
 
 type Send = (msg: ServerMsg) => void;
 export interface Player {
-  id: string; token: string; name: string; color: string;
+  id: string; token: string; name: string; color: string; device: Device; lastSplat: number;
   send: Send | null; done: boolean; score: number; mvp: number;
 }
 
@@ -46,16 +46,17 @@ export class Room {
 
   private get online() { return this.players.filter((p) => p.send); }
 
-  join(name: string, token: string | undefined, send: Send): Player | string {
+  join(name: string, token: string | undefined, device: Device, send: Send): Player | string {
     let p = token ? this.players.find((x) => x.token === token) : undefined;
     if (p) {
       p.send?.({ t: "error", message: "你已在另一個分頁開啟這場遊戲。", fatal: true });
       p.send = send;
+      p.device = device;
     } else {
       if (this.phase === "lobby") this.dropOffline();
       if (this.players.length >= MAX_PLAYERS) return "這個房間已經滿 6 人了。";
       const color = COLORS.find((c) => !this.players.some((x) => x.color === c))!;
-      p = { id: randomUUID().slice(0, 8), token: randomUUID(), name, color, send, done: false, score: 0, mvp: 0 };
+      p = { id: randomUUID().slice(0, 8), token: randomUUID(), name, color, device, lastSplat: 0, send, done: false, score: 0, mvp: 0 };
       this.players.push(p);
     }
     this.emptySince = null;
@@ -105,6 +106,14 @@ export class Room {
           !["none", "edge", "all"].includes(s.peek) || typeof s.ai !== "boolean" || !ROUNDS.includes(s.rounds) || !SECONDS.includes(s.seconds)) return;
         this.settings = { mode: s.mode, difficulty: s.difficulty, peek: s.peek, ai: s.ai, rounds: s.rounds, seconds: s.seconds };
         return this.sync();
+      }
+      case "splat": {
+        const splat = cleanSplat(m.splat), now = Date.now();
+        // 網路會讓訊息擠在一起抵達，所以門檻比網頁端的間隔寬鬆
+        if (this.phase !== "lobby" || !splat || now - p.lastSplat < SPLAT_INTERVAL_MS / 3) return;
+        p.lastSplat = now;
+        for (const x of this.online) if (x !== p) x.send!({ t: "splat", from: p.id, splat });
+        return;
       }
       case "start":
         if (!isHost || this.phase !== "lobby") return;
@@ -178,7 +187,7 @@ export class Room {
     this.votes.clear();
     const order = this.players.map((p) => ({ p, k: Math.random() })).sort((a, b) => a.k - b.k).map((x) => x.p);
     const rects = layout(this.settings.mode, order.length);
-    this.cells = order.map((p, i) => ({ playerId: p.id, name: p.name, color: p.color, rect: rects[i] }));
+    this.cells = order.map((p, i) => ({ playerId: p.id, name: p.name, color: p.color, device: p.device, rect: rects[i] }));
     this.strokes = new Map(order.map((p) => [p.id, []]));
     for (const p of this.players) p.done = false;
     this.changedFrom.clear();
@@ -274,7 +283,7 @@ export class Room {
       t: "state",
       state: {
         code: this.code, phase: this.phase, hostId: this.hostId, settings: this.settings,
-        players: this.players.map((p) => ({ id: p.id, name: p.name, color: p.color, online: !!p.send, done: p.done, score: p.score, mvp: p.mvp })),
+        players: this.players.map((p) => ({ id: p.id, name: p.name, color: p.color, device: p.device, online: !!p.send, done: p.done, score: p.score, mvp: p.mvp })),
         round: this.round, topic: this.topic, remainingMs: Math.max(0, this.endsAt - Date.now()),
         cells: this.cells, judgement: this.judgement, judgeError: this.judgeError,
         canRetry: this.judgeTries < MAX_JUDGE_TRIES,
@@ -291,6 +300,14 @@ export function cleanStroke(s: unknown): Stroke | null {
   if (!Array.isArray(pts) || pts.length < 2 || pts.length % 2 || pts.length > MAX_STROKE_POINTS * 2) return null;
   if (!pts.every((n) => Number.isFinite(n) && n >= -100 && n <= BOARD.w + 100)) return null;
   return { color, size, pts: pts.map((n) => Math.round(n * 10) / 10) };
+}
+
+export function cleanSplat(s: unknown): Splat | null {
+  const { anchor, x, y, seed } = (s ?? {}) as Partial<Splat>;
+  if (typeof anchor !== "string" || !/^[a-z0-9-]{0,20}$/.test(anchor)) return null;
+  const inside = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
+  if (!inside(x) || !inside(y) || !Number.isInteger(seed)) return null;
+  return { anchor, x, y, seed: seed! | 0 };
 }
 
 export function cleanTopics(topics: unknown, difficulty: Difficulty): string[] {

@@ -6,7 +6,7 @@ import { WebSocket } from "ws";
 import { BOARD, PROTOCOL, layout, viewRect, visibleParts, type ClientMsg, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke } from "../shared/game.ts";
 import { createApp } from "../server/app.ts";
 import { renderPng, toItem, type Judge } from "../server/judge.ts";
-import { cleanStroke, cleanTopics } from "../server/room.ts";
+import { cleanSplat, cleanStroke, cleanTopics } from "../server/room.ts";
 import { TOPICS, pickTopic } from "../shared/topics.ts";
 
 test("合作模式的切割剛好填滿畫板且不重疊", () => {
@@ -234,4 +234,35 @@ test("關閉 AI 評審：不呼叫評審，對戰模式改用投票", async () =
     await a.until("總結", () => a.state.phase === "final");
     assert.equal(a.state.players.find((p) => p.id === a.id)!.score, 1);
   } finally { close(); }
+});
+
+test("噴濺只在等候室轉送給其他人，並帶上裝置種類", async () => {
+  const app = createApp(async () => assert.fail()).listen(0);
+  await once(app, "listening");
+  const port = (app.address() as AddressInfo).port, a = new Client(port), b = new Client(port);
+  const got = (c: Client) => c.msgs.filter((m) => m.t === "splat");
+  const splat = { anchor: "seat-0", x: 0.5, y: 0.25, seed: 42 };
+  try {
+    await Promise.all([once(a.ws, "open"), once(b.ws, "open")]);
+    a.send({ t: "create", name: "A", device: "mobile" });
+    await a.until("開房", () => !!a.state);
+    b.send({ t: "join", code: a.state.code, name: "B" });
+    await b.until("加入", () => b.state?.players.length === 2);
+    assert.deepEqual(b.state.players.map((p) => p.device), ["mobile", "desktop"]);
+    a.send({ t: "splat", splat });
+    await b.until("噴濺", () => got(b).length === 1);
+    assert.deepEqual(got(b)[0], { t: "splat", from: a.id, splat });
+    assert.equal(got(a).length, 0);
+    a.send({ t: "start" });
+    await a.until("開始", () => a.state.phase === "drawing");
+    b.send({ t: "splat", splat });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(got(a).length, 0);
+  } finally { a.ws.terminate(); b.ws.terminate(); app.close(); }
+});
+
+test("拒絕不合法的噴濺位置", () => {
+  const ok = { anchor: "", x: 0, y: 1, seed: 1 };
+  assert.ok(cleanSplat(ok));
+  for (const bad of [null, { ...ok, x: 2 }, { ...ok, y: NaN }, { ...ok, seed: 1.5 }, { ...ok, anchor: '"]' }]) assert.equal(cleanSplat(bad), null);
 });

@@ -77,7 +77,7 @@ export function createApp(judge: Judge, allowedOrigins: string[] = []): Server {
       } else target = rooms.get(String(m.code ?? "").trim().toUpperCase());
       if (!target) return send({ t: "error", message: "找不到這個房間，請確認房號。", fatal: true });
       const token = m.t === "join" && typeof m.token === "string" ? m.token : undefined;
-      const joined = target.join(name, token, send);
+      const joined = target.join(name, token, m.device === "mobile" ? "mobile" : "desktop", send);
       if (typeof joined === "string") return send({ t: "error", message: joined, fatal: true });
       room = target;
       player = joined;

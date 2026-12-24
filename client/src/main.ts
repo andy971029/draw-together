@@ -1,9 +1,10 @@
 import {
-  BOARD, MAX_PLAYERS, PROTOCOL, MIN_PLAYERS, ROUNDS, SECONDS, drawCell, layout,
-  type ClientMsg, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
+  BOARD, MAX_PLAYERS, PROTOCOL, SPLAT_INTERVAL_MS, MIN_PLAYERS, ROUNDS, SECONDS, drawCell, layout,
+  type ClientMsg, type Device, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
 } from "../../shared/game.ts";
 import { h, toast } from "./dom.ts";
 import { DrawPad } from "./draw.ts";
+import { locate, showSplat } from "./splat.ts";
 import { DIFFICULTY_NAMES, customTopics, openTopics } from "./topics.ts";
 
 const app = document.getElementById("app")!;
@@ -11,6 +12,8 @@ const MODES: Record<Mode, { name: string; desc: string }> = {
   coop: { name: "合作拼圖", desc: "同一張圖一人畫一塊，時間到再拼起來看成果。" },
   versus: { name: "各畫各的", desc: "每人在自己的格子畫完整的題目，比誰畫得好。" },
 };
+
+const DEVICE: Device = matchMedia("(pointer: coarse)").matches ? "mobile" : "desktop";
 
 // ---------- 連線 ----------
 // 發布到 GitHub Pages 時由 client/.env.pages 指定後端；本機則連同一台主機
@@ -45,7 +48,7 @@ function connect(first: ClientMsg) {
     const seat = session.get();
     if (seat && retries < 6) {
       toast("連線中斷，正在重新連線…");
-      setTimeout(() => { if (!ws) connect({ t: "join", code: seat.code, name: myName(), token: seat.token }); }, 800 * 2 ** retries++);
+      setTimeout(() => { if (!ws) connect({ t: "join", code: seat.code, name: myName(), device: DEVICE, token: seat.token }); }, 800 * 2 ** retries++);
     } else goHome("連不上伺服器，請稍後再試。");
   };
 }
@@ -92,6 +95,11 @@ function receive(m: ServerMsg) {
       deadline = performance.now() + state.remainingMs;
       render();
       break;
+    case "splat": {
+      const from = state?.players.find((p) => p.id === m.from);
+      if (from && state!.phase === "lobby") showSplat(app, m.splat, from.color);
+      break;
+    }
     case "own": pad?.setOwn(m.strokes); break;
     case "peek": pad?.setPeek(m.cells); break;
     case "board": board = m.strokes; paintBoard(); break;
@@ -134,6 +142,30 @@ const dot = (color: string) => h("i", { class: "dot", style: { "--c": color } })
 const wave = (text: string) => h("p", { class: "wave", role: "img", "aria-label": text },
   ...[...text].map((c, i) => h("span", { "aria-hidden": "true", style: { "--i": String(i) } }, c)));
 
+const ICONS: Record<Device, string> = {
+  mobile: '<svg viewBox="0 0 16 16"><rect x="4" y="1" width="8" height="14" rx="1.6"/><path d="M7 12.5h2"/></svg>',
+  desktop: '<svg viewBox="0 0 16 16"><rect x="1" y="2" width="14" height="9" rx="1"/><path d="M8 11v3M5 14h6"/></svg>',
+};
+function deviceIcon(device: Device) {
+  const text = device === "mobile" ? "用手機" : "用電腦", el = h("span", { class: "device", role: "img", "aria-label": text, title: text });
+  el.innerHTML = ICONS[device] ?? ICONS.desktop; // 固定字串，沒有玩家輸入的內容
+  return el;
+}
+
+// 在等候室點沒有功能的地方，會噴出自己顏色的顏料。
+// 掛在 #app 而不是 document：iOS 的 Safari 才會對一般區塊觸發 click
+let lastSplat = 0;
+app.addEventListener("click", (e) => {
+  const mine = state?.phase === "lobby" && state.players.find((p) => p.id === me);
+  if (!mine || performance.now() - lastSplat < SPLAT_INTERVAL_MS) return;
+  const at = locate(app, e);
+  if (!at) return;
+  lastSplat = performance.now();
+  const splat = { ...at, seed: Math.floor(Math.random() * 2 ** 31) };
+  showSplat(app, splat, mine.color);
+  send({ t: "splat", splat });
+});
+
 function homeView(): Node[] {
   update = () => {};
   const name = h("input", { id: "name", maxlength: 12, value: myName(), autocomplete: "off", placeholder: "例如：小明" });
@@ -148,10 +180,10 @@ function homeView(): Node[] {
   const join = (e: Event) => {
     e.preventDefault();
     if (code.value.trim().length !== 4) { code.focus(); return toast("房號是 4 個字。"); }
-    go((n) => ({ t: "join", code: code.value.trim(), name: n }));
+    go((n) => ({ t: "join", code: code.value.trim(), name: n, device: DEVICE }));
   };
   const invited = !!code.value;
-  const create = h("button", { type: "button", class: invited ? "btn" : "btn primary", onclick: () => go((n) => ({ t: "create", name: n })) }, "開新房間");
+  const create = h("button", { type: "button", class: invited ? "btn" : "btn primary", onclick: () => go((n) => ({ t: "create", name: n, device: DEVICE })) }, "開新房間");
   const joinRow = h("div", { class: "join-row" }, h("label", { for: "code" }, "房號"), code, h("button", { class: invited ? "btn primary" : "btn" }, "加入房間"));
   return [
     h("h1", { class: "logo", "aria-label": "一人畫一塊" }, ...[..."一人畫一塊"].map((c) => h("span", { "aria-hidden": "true" }, c))),
@@ -174,25 +206,29 @@ function lobbyView(): Node[] {
     const url = `${location.origin}${location.pathname}#${state!.code}`;
     try { await navigator.clipboard.writeText(url); toast("邀請連結已複製。"); } catch { toast(url); }
   };
+  let before: Settings | null = null; // 上一次的設定，用來標出房主剛改了哪一項
   update = () => {
-    const s = state!, host = isHost(), set = (p: Partial<Settings>) => send({ t: "settings", settings: p });
+    const s = state!, host = isHost(), boss = s.players.find((p) => p.id === s.hostId), set = (p: Partial<Settings>) => send({ t: "settings", settings: p });
     seats.replaceChildren(...Array.from({ length: MAX_PLAYERS }, (_, i) => {
       const p = s.players[i];
-      return p ? h("li", {}, dot(p.color), h("b", {}, p.name), h("small", {}, [p.id === s.hostId && "房主", p.id === me && "你"].filter(Boolean).join("・")))
-        : h("li", { class: "empty" }, "空位");
+      return p ? h("li", { "data-anchor": `seat-${i}` }, dot(p.color), h("b", {}, p.name), deviceIcon(p.device), h("small", {}, [p.id === s.hostId && "房主", p.id === me && "你"].filter(Boolean).join("・")))
+        : h("li", { class: "empty", "data-anchor": `seat-${i}` }, "空位");
     }));
     const n = Math.max(MIN_PLAYERS, s.players.length);
+    const changed = (key: keyof Settings) => !!before && before[key] !== s.settings[key];
+    const option = (on: boolean, fresh: boolean, cls: string, ...content: (Node | string)[]) =>
+      h("div", { class: `${cls}${on ? " on" : ""}${on && fresh ? " fresh" : ""}`, "aria-current": on ? "true" : undefined }, ...content);
     const choices = <K extends Exclude<keyof Settings, "mode">>(label: string, key: K, list: [Settings[K], string][], extra?: Node) =>
-      h("div", { class: "choice", role: "group", "aria-label": label }, h("span", {}, label),
-        // 只有房主看得到按鈕，其他人只看到目前的設定值，才不會以為可以點
-        ...(!host ? [h("strong", { class: "value" }, list.find(([v]) => v === s.settings[key])?.[1])] : list.map(([v, text]) => h("button", { class: "chip", "aria-pressed": String(v === s.settings[key]), onclick: () => set({ [key]: v }) }, text))), extra);
-    const now = s.settings.mode;
+      h("div", { class: "choice", role: "group", "aria-label": label, "data-anchor": `set-${key}` }, h("span", {}, label),
+        // 其他人看得到所有選項，但不是按鈕：房主選的那個會用他的顏色圈起來
+        ...(!host ? list.map(([v, text]) => option(v === s.settings[key], changed(key), "opt", text)) : list.map(([v, text]) => h("button", { class: "chip", "aria-pressed": String(v === s.settings[key]), onclick: () => set({ [key]: v }) }, text))), extra);
     settings.className = host ? "settings" : "settings readonly";
+    settings.style.setProperty("--c", boss?.color ?? "");
     settings.replaceChildren(
-      !host ? h("h2", {}, `房主 ${hostName()} 正在設定這場遊戲`) : "",
-      !host ? h("div", { class: "mode" }, miniLayout(now, n), h("b", {}, MODES[now].name), h("span", {}, MODES[now].desc))
-      : h("div", { class: "modes", role: "group", "aria-label": "玩法" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
-        h("button", { class: "mode", "aria-pressed": String(s.settings.mode === m), onclick: () => set({ mode: m }) },
+      !host && boss ? h("h2", { "data-anchor": "set-title" }, dot(boss.color), `房主 ${boss.name} 設定中`, h("small", {}, "只有房主能改")) : "",
+      h("div", { class: "modes", role: "group", "aria-label": "玩法", "data-anchor": "set-mode" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
+        !host ? option(s.settings.mode === m, changed("mode"), "mode", miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc))
+        : h("button", { class: "mode", "aria-pressed": String(s.settings.mode === m), onclick: () => set({ mode: m }) },
           miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
       choices("題目難度", "difficulty", [["easy", DIFFICULTY_NAMES.easy], ["hard", DIFFICULTY_NAMES.hard]],
         h("button", { class: "chip bank", onclick: () => openTopics(state!.settings.difficulty) }, "題庫")),
@@ -200,6 +236,7 @@ function lobbyView(): Node[] {
       choices("回合", "rounds", ROUNDS.map((v) => [v, `${v} 回合`])),
       choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])),
       choices("AI 評審", "ai", [[true, "開啟"], [false, "關閉"]]));
+    before = s.settings;
     const enough = s.players.length >= MIN_PLAYERS;
     if (host) foot.replaceChildren(h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start", topics: customTopics() }) }, enough ? "開始作畫" : "再等 1 個人就能開始"));
     else {
@@ -210,8 +247,8 @@ function lobbyView(): Node[] {
   };
   return [
     h("header", { class: "bar" }, h("button", { class: "link", onclick: leave }, "離開房間")),
-    h("section", { class: "sheet lobby" },
-      h("div", { class: "code-row" }, h("div", {}, h("span", {}, "房號"), h("strong", { class: "code" }, state!.code)), h("button", { class: "btn", onclick: copy }, "複製邀請連結")),
+    h("section", { class: "sheet lobby", "data-anchor": "sheet" },
+      h("div", { class: "code-row", "data-anchor": "code" }, h("div", {}, h("span", {}, "房號"), h("strong", { class: "code" }, state!.code)), h("button", { class: "btn", onclick: copy }, "複製邀請連結")),
       seats, settings, foot),
   ];
 }
@@ -222,7 +259,7 @@ function drawView(): Node[] {
   const done = h("button", { class: "btn primary", onclick: () => send({ t: "done", done: !state!.players.find((p) => p.id === me)!.done }) });
   update = () => {
     people.replaceChildren(...state!.players.filter((p) => state!.cells.some((c) => c.playerId === p.id)).map((p) =>
-      h("li", { class: p.online ? "" : "off" }, dot(p.color), p.name, p.done && h("b", {}, "✓"))));
+      h("li", { class: p.online ? "" : "off" }, dot(p.color), p.name, deviceIcon(p.device), p.done && h("b", {}, "✓"))));
     done.textContent = state!.players.find((p) => p.id === me)?.done ? "再改一下" : "畫好了";
   };
   const tick = () => {
@@ -304,7 +341,7 @@ function resultView(): Node[] {
       const n = Object.values(s.votes).filter((v) => v === c.playerId).length;
       const item = j?.items.find((x) => x.playerId === c.playerId);
       const tag = tags.get(c.playerId)!;
-      tag.textContent = `${c.name}${item ? ` ${item.total} 分` : ""}${n ? ` ♥${n}` : ""}`;
+      tag.replaceChildren(h("b", {}, c.name), deviceIcon(c.device), `${item ? ` ${item.total} 分` : ""}${n ? ` ♥${n}` : ""}`);
       tag.parentElement!.classList.toggle("voted", s.votes[me] === c.playerId);
     }
     // 只在內容真的改變時更新，投票不會讓分數動畫重播
@@ -320,7 +357,7 @@ function resultView(): Node[] {
             const c = s.cells.find((x) => x.playerId === it.playerId);
             return h("article", { class: "score" },
               h("div", { class: "total" }, String(it.total)),
-              h("div", {}, c ? h("h2", {}, dot(c.color), c.name) : h("h2", {}, "全隊得分"), h("p", {}, it.comment),
+              h("div", {}, c ? h("h2", {}, dot(c.color), c.name, deviceIcon(c.device)) : h("h2", {}, "全隊得分"), h("p", {}, it.comment),
                 h("ul", { class: "parts" }, ...it.parts.map((p) => h("li", {}, `${p.label} `, h("b", {}, String(p.score)))))));
           }),
         ]));
@@ -360,7 +397,7 @@ function finalView(): Node[] {
       coop && h("ol", { class: "history" }, ...s.history.map((x) => h("li", {}, h("span", {}, x.topic), s.settings.ai && h("b", {}, x.teamScore === null ? "未評分" : `${x.teamScore} 分`)))),
       coop && h("h2", {}, "MVP 次數"),
       h("ul", { class: "ranking" }, ...ranked.map((p) => h("li", {},
-        h("em", {}, String(rank(points(p)))), dot(p.color), h("span", {}, p.name), h("b", {}, `${points(p)} ${unit}`)))),
+        h("em", {}, String(rank(points(p)))), dot(p.color), h("span", {}, p.name), deviceIcon(p.device), h("b", {}, `${points(p)} ${unit}`)))),
       foot),
   ];
 }
@@ -369,4 +406,4 @@ function finalView(): Node[] {
 render();
 const seat = session.get();
 if (seat && (!location.hash || location.hash.slice(1).toUpperCase() === seat.code))
-  connect({ t: "join", code: seat.code, name: myName(), token: seat.token });
+  connect({ t: "join", code: seat.code, name: myName(), device: DEVICE, token: seat.token });
