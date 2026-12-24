@@ -66,11 +66,10 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .seats .empty { border-style: dashed; color: var(--muted); }
 .settings { display: grid; gap: 16px; }
 .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-.mode { display: grid; grid-template-columns: 84px 1fr; column-gap: 14px; align-content: start; text-align: left; padding: 14px; background: #fff; border: 2px solid var(--line); border-radius: 4px; }
+.mode { display: grid; grid-template-columns: 84px 1fr; column-gap: 14px; align-content: start; text-align: left; padding: 14px; background: none; border: 3px solid transparent; border-radius: 18px 26px 16px 28px / 26px 16px 28px 18px; }
 .mode .mini { grid-row: span 2; }
 .mode > span:last-child { font-size: 14px; color: var(--muted); }
-.mode[aria-pressed=true] { border-color: var(--ink); background: #ffe99c; }
-.mode[aria-pressed=true] > span:last-child, .mode.on > span:last-child { color: var(--ink); }
+.mode.on > span:last-child { color: var(--ink); }
 .mini { position: relative; display: block; width: 84px; height: 56px; }
 .mini i { position: absolute; background: #fff; border: 1.5px solid var(--ink); }
 .mini.coop i { border: 1px dashed var(--cut); }
@@ -79,26 +78,28 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .mini i.mine { background: var(--sun); }
 .choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .choice > span { width: 5em; font-weight: 700; }
-/* 非房主：看得到所有選項，但長得不像按鈕，房主選的用筆圈起來 */
-.readonly { padding: 16px; margin: 0 -8px; border: 2px solid var(--c); border-radius: 4px; cursor: default; }
-.readonly h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 18px; overflow-wrap: anywhere; }
-.readonly h2 small { font-weight: 400; font-size: 14px; color: var(--muted); }
-.readonly .mode { background: none; border: 3px solid transparent; }
-.readonly .mode:not(.on) { opacity: .7; }
-.opt { min-height: 40px; padding: 5px 14px; border: 3px solid transparent; color: var(--muted); display: grid; place-items: center; }
-.readonly .on { border-color: var(--c); border-radius: 48% 52% 55% 45% / 60% 48% 52% 40%; color: var(--ink); }
-.readonly .mode.on { border-radius: 18px 26px 16px 28px / 26px 16px 28px 18px; }
+/* 選項：選中的像用筆圈起來，顏色是房主的代表色 */
+.opt { min-height: 44px; padding: 5px 14px; border: 3px solid transparent; border-radius: 48% 52% 55% 45% / 60% 48% 52% 40%; background: none; display: grid; place-items: center; }
+.settings .on { border-color: var(--c); }
 .opt.on { font-weight: 700; }
-.readonly .fresh { animation: circled .45s ease-out; }
+.settings .fresh { animation: circled .45s ease-out; }
 @keyframes circled { 0% { transform: scale(1.35) rotate(-4deg); opacity: 0; } 60% { transform: scale(.96); opacity: 1; } }
-.chip { min-height: 44px; padding: 4px 14px; border: 2px solid var(--line); border-radius: 4px; background: #fff; }
-.chip[aria-pressed=true] { border-color: var(--ink); background: var(--sun); font-weight: 700; }
+
+/* 非房主：外框像呼吸燈，頂部掛著「房主 XXX 設定中」 */
+.watching { position: relative; margin-top: 14px; padding: 34px 16px 16px; border: 2px solid var(--c); border-radius: 10px; cursor: default; }
+.watching::before { content: ""; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none; opacity: .5;
+  box-shadow: 0 0 22px 3px var(--c), inset 0 0 26px -4px var(--c); animation: breathe 2.8s ease-in-out infinite; }
+@keyframes breathe { 0%, 100% { opacity: .12; } 50% { opacity: .8; } }
+.host-tab { position: absolute; top: 0; left: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 24px); display: flex; gap: .4em; padding: 5px 18px; border-radius: 99px; background: var(--c); color: var(--on-c); font-size: 16px; font-weight: 700; white-space: nowrap; }
+.host-tab b { overflow: hidden; text-overflow: ellipsis; }
+.watching .opt:not(.on) { color: var(--muted); }
+.watching .mode:not(.on) { opacity: .7; }
 
 .wave span { display: inline-block; white-space: pre; animation: wave 1.8s ease-in-out calc(var(--i) * 70ms) infinite; }
 @keyframes wave { 0%, 40%, 100% { transform: none; } 20% { transform: translateY(-9px); } }
 
 /* 題庫 */
-.bank { border-style: dashed; border-color: var(--ink); margin-left: 8px; }
+.bank { min-height: 44px; padding: 4px 14px; border: 2px dashed var(--ink); border-radius: 4px; background: #fff; margin-left: 8px; }
 .topic-dialog { border: 0; color: inherit; width: min(640px, calc(100vw - 24px)); max-height: min(720px, calc(100dvh - 24px)); }
 .topic-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
 .topic-dialog::backdrop { background: rgba(10,30,25,.6); }
@@ -185,6 +186,7 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 
 /* 有滑鼠才用 hover，免得手機點過之後顏色卡住 */
 @media (hover: hover) {
+  button.opt:hover:not(.on), button.mode:hover:not(.on) { border-color: color-mix(in srgb, var(--c) 40%, transparent); }
   .btn:hover:not(:disabled) { background: #edf3f0; }
   .btn.primary:hover:not(:disabled) { background: #ffc814; }
   .piece:not(:disabled):hover { z-index: 1; outline: 3px solid var(--sun); }
@@ -210,12 +212,11 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
   .seats small { font-size: 12px; }
   .modes { grid-template-columns: 1fr; gap: 8px; }
   .mode { padding: 10px; }
-  .readonly { padding: 12px 10px; }
+  .watching { padding: 30px 8px 12px; margin-left: -8px; margin-right: -8px; }
   .choice { gap: 6px; }
   .choice > span { width: 100%; }
-  .chip { flex: 1; padding: 4px 6px; white-space: nowrap; }
-  .chip.bank { flex: none; padding: 4px 14px; margin-left: 4px; }
-  .opt { padding: 4px 12px; }
+  .opt { padding: 4px 11px; }
+  .bank { margin-left: 4px; }
   /* 主要按鈕固定在底部，不用捲到最下面才按得到 */
   .lobby .foot { position: sticky; bottom: 0; margin: 0 -18px -18px; padding: 12px 18px max(12px, env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); }
   .lobby .foot .btn { width: 100%; }

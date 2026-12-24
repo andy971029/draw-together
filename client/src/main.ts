@@ -142,6 +142,16 @@ const dot = (color: string) => h("i", { class: "dot", style: { "--c": color } })
 const wave = (text: string) => h("p", { class: "wave", role: "img", "aria-label": text },
   ...[...text].map((c, i) => h("span", { "aria-hidden": "true", style: { "--i": String(i) } }, c)));
 
+/** 玩家代表色上面該用深色字還是白字，取對比較高的 */
+function textOn(color: string) {
+  const lum = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const l = lum(color), ink = "#1c2b27";
+  return 1.05 / (l + 0.05) > (l + 0.05) / (lum(ink) + 0.05) ? "#ffffff" : ink;
+}
+
 const ICONS: Record<Device, string> = {
   mobile: '<svg viewBox="0 0 16 16"><rect x="4" y="1" width="8" height="14" rx="1.6"/><path d="M7 12.5h2"/></svg>',
   desktop: '<svg viewBox="0 0 16 16"><rect x="1" y="2" width="14" height="9" rx="1"/><path d="M8 11v3M5 14h6"/></svg>',
@@ -216,22 +226,25 @@ function lobbyView(): Node[] {
     }));
     const n = Math.max(MIN_PLAYERS, s.players.length);
     const changed = (key: keyof Settings) => !!before && before[key] !== s.settings[key];
-    const option = (on: boolean, fresh: boolean, cls: string, ...content: (Node | string)[]) =>
-      h("div", { class: `${cls}${on ? " on" : ""}${on && fresh ? " fresh" : ""}`, "aria-current": on ? "true" : undefined }, ...content);
+    // 選中的項目用房主的顏色圈起來。房主的是按鈕，其他人的只是文字
+    const option = (key: keyof Settings, value: Settings[keyof Settings], cls: string, ...content: (Node | string)[]) => {
+      const on = s.settings[key] === value, look = `${cls}${on ? " on" : ""}${on && changed(key) ? " fresh" : ""}`;
+      return host ? h("button", { class: look, "aria-pressed": String(on), onclick: () => set({ [key]: value }) }, ...content)
+        : h("div", { class: look, "aria-current": on ? "true" : undefined }, ...content);
+    };
     const choices = <K extends Exclude<keyof Settings, "mode">>(label: string, key: K, list: [Settings[K], string][], extra?: Node) =>
       h("div", { class: "choice", role: "group", "aria-label": label, "data-anchor": `set-${key}` }, h("span", {}, label),
-        // 其他人看得到所有選項，但不是按鈕：房主選的那個會用他的顏色圈起來
-        ...(!host ? list.map(([v, text]) => option(v === s.settings[key], changed(key), "opt", text)) : list.map(([v, text]) => h("button", { class: "chip", "aria-pressed": String(v === s.settings[key]), onclick: () => set({ [key]: v }) }, text))), extra);
-    settings.className = host ? "settings" : "settings readonly";
+        ...list.map(([v, text]) => option(key, v, "opt", text)), extra);
+    settings.className = host ? "settings" : "settings watching";
     settings.style.setProperty("--c", boss?.color ?? "");
+    settings.style.setProperty("--on-c", boss ? textOn(boss.color) : "");
     settings.replaceChildren(
-      !host && boss ? h("h2", { "data-anchor": "set-title" }, dot(boss.color), `房主 ${boss.name} 設定中`, h("small", {}, "只有房主能改")) : "",
+      host ? h("p", { class: "note", "data-anchor": "set-title" }, "你是房主，點選項就能設定。")
+        : h("h2", { class: "host-tab", "data-anchor": "set-title" }, h("span", {}, "房主"), h("b", {}, boss?.name ?? ""), h("span", {}, "設定中")),
       h("div", { class: "modes", role: "group", "aria-label": "玩法", "data-anchor": "set-mode" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
-        !host ? option(s.settings.mode === m, changed("mode"), "mode", miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc))
-        : h("button", { class: "mode", "aria-pressed": String(s.settings.mode === m), onclick: () => set({ mode: m }) },
-          miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
+        option("mode", m, "mode", miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
       choices("題目難度", "difficulty", [["easy", DIFFICULTY_NAMES.easy], ["hard", DIFFICULTY_NAMES.hard]],
-        h("button", { class: "chip bank", onclick: () => openTopics(state!.settings.difficulty) }, "題庫")),
+        h("button", { class: "bank", onclick: () => openTopics(state!.settings.difficulty) }, "題庫")),
       ...(s.settings.mode === "coop" ? [choices("查看鄰居", "peek", [["none", "看不到"], ["edge", "看邊邊"], ["all", "看全部"]])] : []),
       choices("回合", "rounds", ROUNDS.map((v) => [v, `${v} 回合`])),
       choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])),
