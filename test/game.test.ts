@@ -159,6 +159,34 @@ test("對戰模式 6 人各自計分，第 7 人進不來，斷線可回到原�
   } finally { close(); }
 });
 
+test("最後一回合離線或離開的人仍留在總結，離開的人會讓出位子", async () => {
+  const { port, all, close } = await setup(async ({ cells }) => ({
+    demo: false, items: cells.map((c) => toItem("versus", c.playerId, { relevance: 5, completeness: 5, creativity: 5 }, "")),
+  }), "versus", 6);
+  try {
+    const [a, b, c] = all;
+    finish(all);
+    await a.until("結果", () => a.state.phase === "result");
+    b.ws.terminate();
+    c.send({ t: "leave" });
+    const off = () => a.state.players.filter((p) => !p.online).map((p) => p.id).sort();
+    await a.until("兩人離線", () => off().length === 2);
+    a.send({ t: "next" });
+    await a.until("總結", () => a.state.phase === "final");
+    assert.deepEqual(off(), [b.id, c.id].sort());
+    assert.ok(a.state.players.every((p) => p.score === 50));
+    const late = new Client(port);
+    await once(late.ws, "open");
+    late.send({ t: "join", code: a.state.code, name: "新來的" });
+    await a.until("補進位子", () => a.state.players.some((p) => p.name === "新來的"));
+    assert.deepEqual(off(), [b.id]);
+    late.ws.terminate();
+    a.send({ t: "lobby" });
+    await a.until("回房間", () => a.state.phase === "lobby");
+    assert.deepEqual(off(), []);
+  } finally { close(); }
+});
+
 test("只接受允許的來源，舊版網頁會被要求重新整理", async () => {
   const app = createApp(async () => assert.fail(), ["https://ok.example"]).listen(0);
   await once(app, "listening");

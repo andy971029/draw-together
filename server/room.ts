@@ -16,6 +16,7 @@ type Send = (msg: ServerMsg) => void;
 export interface Player {
   id: string; token: string; name: string; color: string; device: Device; lastSplat: number;
   send: Send | null; done: boolean; score: number; mvp: number;
+  left?: boolean; // 遊戲途中主動離開：成績留到總結，但位子可以讓給新的人
 }
 
 export class Room {
@@ -52,8 +53,11 @@ export class Room {
       p.send?.({ t: "error", message: "你已在另一個分頁開啟這場遊戲。", fatal: true });
       p.send = send;
       p.device = device;
+      p.left = false;
     } else {
       if (this.phase === "lobby") this.dropOffline();
+      const left = this.players.find((x) => x.left);
+      if (this.players.length >= MAX_PLAYERS && left) this.remove(left);
       if (this.players.length >= MAX_PLAYERS) return "這個房間已經滿 6 人了。";
       const color = COLORS.find((c) => !this.players.some((x) => x.color === c))!;
       p = { id: randomUUID().slice(0, 8), token: randomUUID(), name, color, device, lastSplat: 0, send, done: false, score: 0, mvp: 0 };
@@ -79,7 +83,8 @@ export class Room {
 
   leave(p: Player): void {
     p.send = null;
-    this.remove(p);
+    p.left = true;
+    if (this.phase === "lobby") this.remove(p);
     this.afterLeave();
   }
 
@@ -125,8 +130,7 @@ export class Room {
         return this.startRound();
       case "next":
         if (!isHost || this.phase !== "result") return;
-        this.closeRound();
-        this.dropOffline();
+        this.closeRound(); // 離線的人留在總結名單裡，開新回合時才移除
         if (this.round >= this.settings.rounds || this.online.length < MIN_PLAYERS) {
           this.phase = "final";
           return this.sync();

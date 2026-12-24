@@ -132,6 +132,7 @@ function render() {
     window.scrollTo(0, 0);
   }
   update();
+  markPlayers();
 }
 
 const isHost = () => state!.hostId === me;
@@ -150,6 +151,20 @@ function textOn(color: string) {
   };
   const l = lum(color), ink = "#1c2b27";
   return 1.05 / (l + 0.05) > (l + 0.05) / (lum(ink) + 0.05) ? "#ffffff" : ink;
+}
+
+/** 名字旁的房主皇冠與「離線」字樣平常藏著，由 markPlayers 依目前狀態顯示。外層元素要有 data-who */
+function badges() {
+  const crown = h("span", { class: "crown", role: "img", "aria-label": "房主", title: "房主" });
+  crown.innerHTML = '<svg viewBox="0 0 16 16"><path d="M1.5 4.5 5 7.5 8 2.5l3 5 3.5-3-1.3 8.5H2.8z"/></svg>';
+  return [crown, h("small", { class: "gone" }, "離線")];
+}
+function markPlayers() {
+  for (const el of app.querySelectorAll<HTMLElement>("[data-who]")) {
+    const p = state?.players.find((x) => x.id === el.dataset.who);
+    el.classList.toggle("off", !p?.online); // 離開房間的人不在名單裡，也算離線
+    el.classList.toggle("boss", !!p && p.id === state!.hostId);
+  }
 }
 
 const ICONS: Record<Device, string> = {
@@ -221,7 +236,7 @@ function lobbyView(): Node[] {
     const s = state!, host = isHost(), boss = s.players.find((p) => p.id === s.hostId), set = (p: Partial<Settings>) => send({ t: "settings", settings: p });
     seats.replaceChildren(...Array.from({ length: MAX_PLAYERS }, (_, i) => {
       const p = s.players[i];
-      return p ? h("li", { "data-anchor": `seat-${i}` }, dot(p.color), h("b", {}, p.name), deviceIcon(p.device), h("small", {}, [p.id === s.hostId && "房主", p.id === me && "你"].filter(Boolean).join("・")))
+      return p ? h("li", { "data-anchor": `seat-${i}`, "data-who": p.id }, dot(p.color), h("b", {}, p.name), ...badges(), deviceIcon(p.device), p.id === me && h("small", { class: "you" }, "你"))
         : h("li", { class: "empty", "data-anchor": `seat-${i}` }, "空位");
     }));
     const n = Math.max(MIN_PLAYERS, s.players.length);
@@ -272,7 +287,7 @@ function drawView(): Node[] {
   const done = h("button", { class: "btn primary", onclick: () => send({ t: "done", done: !state!.players.find((p) => p.id === me)!.done }) });
   update = () => {
     people.replaceChildren(...state!.players.filter((p) => state!.cells.some((c) => c.playerId === p.id)).map((p) =>
-      h("li", { class: p.online ? "" : "off" }, dot(p.color), p.name, deviceIcon(p.device), p.done && h("b", {}, "✓"))));
+      h("li", { "data-who": p.id }, dot(p.color), p.name, ...badges(), deviceIcon(p.device), p.done && h("b", {}, "✓"))));
     done.textContent = state!.players.find((p) => p.id === me)?.done ? "再改一下" : "畫好了";
   };
   const tick = () => {
@@ -333,7 +348,7 @@ function resultView(): Node[] {
   const s = state!, coop = s.settings.mode === "coop", voting = coop || !s.settings.ai;
   const tags = new Map<string, HTMLElement>();
   const pieces = s.cells.map((c, i) => {
-    const tag = h("span", { class: "tag" });
+    const tag = h("span", { class: "tag", "data-who": c.playerId });
     tags.set(c.playerId, tag);
     const mid = { x: c.rect.x + c.rect.w / 2 - BOARD.w / 2, y: c.rect.y + c.rect.h / 2 - BOARD.h / 2 };
     return h("button", {
@@ -354,7 +369,7 @@ function resultView(): Node[] {
       const n = Object.values(s.votes).filter((v) => v === c.playerId).length;
       const item = j?.items.find((x) => x.playerId === c.playerId);
       const tag = tags.get(c.playerId)!;
-      tag.replaceChildren(h("b", {}, c.name), deviceIcon(c.device), `${item ? ` ${item.total} 分` : ""}${n ? ` ♥${n}` : ""}`);
+      tag.replaceChildren(h("b", {}, c.name), ...badges(), deviceIcon(c.device), `${item ? ` ${item.total} 分` : ""}${n ? ` ♥${n}` : ""}`);
       tag.parentElement!.classList.toggle("voted", s.votes[me] === c.playerId);
     }
     // 只在內容真的改變時更新，投票不會讓分數動畫重播
@@ -368,9 +383,9 @@ function resultView(): Node[] {
           ...(j.demo ? [h("p", { class: "demo" }, "示範模式：分數是隨機的，不是 AI 評分。")] : []),
           ...[...j.items].sort((a, b) => b.total - a.total).map((it) => {
             const c = s.cells.find((x) => x.playerId === it.playerId);
-            return h("article", { class: "score" },
+            return h("article", { class: "score", "data-who": c?.playerId },
               h("div", { class: "total" }, String(it.total)),
-              h("div", {}, c ? h("h2", {}, dot(c.color), c.name, deviceIcon(c.device)) : h("h2", {}, "全隊得分"), h("p", {}, it.comment),
+              h("div", {}, c ? h("h2", {}, dot(c.color), c.name, ...badges(), deviceIcon(c.device)) : h("h2", {}, "全隊得分"), h("p", {}, it.comment),
                 h("ul", { class: "parts" }, ...it.parts.map((p) => h("li", {}, `${p.label} `, h("b", {}, String(p.score)))))));
           }),
         ]));
@@ -409,8 +424,8 @@ function finalView(): Node[] {
       h("h1", {}, coop && avg !== null ? `全隊平均 ${avg} 分` : winners ? `${winners} ${coop ? "拿下 MVP" : "獲勝"}` : "收工"),
       coop && h("ol", { class: "history" }, ...s.history.map((x) => h("li", {}, h("span", {}, x.topic), s.settings.ai && h("b", {}, x.teamScore === null ? "未評分" : `${x.teamScore} 分`)))),
       coop && h("h2", {}, "MVP 次數"),
-      h("ul", { class: "ranking" }, ...ranked.map((p) => h("li", {},
-        h("em", {}, String(rank(points(p)))), dot(p.color), h("span", {}, p.name), deviceIcon(p.device), h("b", {}, `${points(p)} ${unit}`)))),
+      h("ul", { class: "ranking" }, ...ranked.map((p) => h("li", { "data-who": p.id },
+        h("em", {}, String(rank(points(p)))), dot(p.color), h("span", {}, p.name), ...badges(), deviceIcon(p.device), h("b", {}, `${points(p)} ${unit}`)))),
       foot),
   ];
 }

@@ -1,4 +1,4 @@
-import { MAX_STROKE_POINTS, PEEK, drawCell, drawStroke, viewRect, type Cell, type ClientMsg, type PeekCell, type Rect, type Settings, type Stroke } from "../../shared/game.ts";
+import { BOARD, MAX_STROKE_POINTS, PEEK, drawCell, drawStroke, viewRect, type Cell, type ClientMsg, type PeekCell, type Rect, type Settings, type Stroke } from "../../shared/game.ts";
 import { h } from "./dom.ts";
 
 const COLORS: [string, string][] = [
@@ -36,10 +36,10 @@ export class DrawPad {
   private mine: Cell;
   private cells: Cell[];
   private settings: Settings;
-  private whole = true; // 「看全部」時是否顯示整張畫布；小螢幕預設放大自己的格子
   private peek = new Map<string, Stroke[]>();
   private current: Stroke | null = null;
   private pointer: number | null = null;
+  private tap: { who: Cell; x: number; y: number } | null = null; // 按在鄰居的畫布上，放開前沒移動就算點擊
   private color = COLORS[0][0];
   private size = SIZES[1];
   private erasing = false;
@@ -52,9 +52,8 @@ export class DrawPad {
     this.mine = cell;
     this.cells = cells;
     this.settings = settings;
-    this.view = cell.rect;
-    this.whole = !this.canZoom();
-    this.updateView();
+    this.view = viewRect(settings.mode, settings.peek, cell.rect);
+    this.findNeighbors();
     this.send = send;
     this.stage.append(this.frame);
     this.observer.observe(this.stage);
@@ -66,13 +65,42 @@ export class DrawPad {
     this.renderTools();
   }
 
-  private canZoom() {
-    return this.settings.mode === "coop" && this.settings.peek === "all" && Math.min(window.innerWidth, window.innerHeight) < 700;
-  }
-  private updateView() {
-    const { mode, peek } = this.settings;
-    this.view = viewRect(mode, peek === "all" && !this.whole ? "edge" : peek, this.cell);
+  private findNeighbors() {
     this.neighbors = this.view === this.cell ? [] : this.cells.filter((c) => c !== this.mine && overlap(c.rect, this.view));
+  }
+
+  // ---------- 看全部時的摺疊：畫面仍是一個長方形，摺起某人就是把那一側收到只剩他的邊邊 ----------
+  private get foldable() { return this.settings.mode === "coop" && this.settings.peek === "all"; }
+  private get expanded() { return this.view.w >= BOARD.w - 0.5 && this.view.h >= BOARD.h - 0.5; }
+  private folded({ rect }: Cell) {
+    const o = overlap(rect, this.view);
+    return !o || o.w < rect.w - 0.5 || o.h < rect.h - 0.5;
+  }
+  private toggle(who: Cell) {
+    const v = this.view, m = this.cell, c = who.rect;
+    let left = v.x, top = v.y, right = v.x + v.w, bottom = v.y + v.h;
+    if (this.folded(who)) {
+      if (c.x < left - 0.5) left = 0;
+      if (c.y < top - 0.5) top = 0;
+      if (c.x + c.w > right + 0.5) right = BOARD.w;
+      if (c.y + c.h > bottom + 0.5) bottom = BOARD.h;
+    } else if (c.x >= m.x + m.w - 0.5) right = c.x + PEEK;
+    else if (c.x + c.w <= m.x + 0.5) left = c.x + c.w - PEEK;
+    else if (c.y >= m.y + m.h - 0.5) bottom = c.y + PEEK;
+    else top = c.y + c.h - PEEK;
+    this.show({ x: left, y: top, w: right - left, h: bottom - top });
+  }
+  private show(view: Rect) {
+    this.view = view;
+    this.findNeighbors();
+    this.fit();
+    this.renderTools();
+  }
+  /** 點在哪位鄰居的畫布上；太靠近自己的邊界不算，免得畫到邊邊時誤觸 */
+  private neighborAt([x, y]: number[]): Cell | null {
+    const c = this.cell, near = 8;
+    if (!this.foldable || (x > c.x - near && x < c.x + c.w + near && y > c.y - near && y < c.y + c.h + near)) return null;
+    return this.neighbors.find(({ rect: r }) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) ?? null;
   }
 
   setOwn(strokes: Stroke[]) { this.strokes = strokes; this.queue(); }
@@ -99,11 +127,15 @@ export class DrawPad {
     e.preventDefault();
     this.pointer = e.pointerId;
     this.canvas.setPointerCapture(e.pointerId);
-    this.current = { color: this.erasing ? WHITE : this.color, size: this.size, pts: this.at(e) };
+    const at = this.at(e), who = this.neighborAt(at);
+    this.tap = who && { who, x: e.clientX, y: e.clientY };
+    this.current = { color: this.erasing ? WHITE : this.color, size: this.size, pts: at };
     this.queue();
   };
   private move = (e: PointerEvent) => {
+    if (this.pointer === null) this.canvas.style.cursor = this.neighborAt(this.at(e)) ? "pointer" : "";
     if (e.pointerId !== this.pointer || !this.current) return;
+    if (this.tap && Math.hypot(e.clientX - this.tap.x, e.clientY - this.tap.y) > 8) this.tap = null;
     const events = e.getCoalescedEvents?.() ?? [];
     for (const ev of events.length ? events : [e]) {
       const pts = this.current.pts, [x, y] = this.at(ev);
@@ -120,6 +152,13 @@ export class DrawPad {
   private up = (e: PointerEvent) => {
     if (e.pointerId !== this.pointer) return;
     this.pointer = null;
+    const tap = this.tap;
+    this.tap = null;
+    if (tap && !this.locked) {
+      this.current = null;
+      if (e.type === "pointerup") this.toggle(tap.who);
+      return;
+    }
     this.commit();
   };
   private key = (e: KeyboardEvent) => {
@@ -160,12 +199,12 @@ export class DrawPad {
     if (!w || !ht) return;
     const v = this.view, dpr = window.devicePixelRatio || 1;
     // 名牌放在畫布外面才不會擋到畫。左右鄰居的名牌可以放旁邊（直排）或上下緣的角落（橫排），選畫布能比較大的那種
-    const plans = [true, false].map((beside) => {
-      const tabs = this.tabs(beside), room = (side: Side) => (tabs.some((t) => t.side === side) ? TAB : 0);
+    const plans = [this.tabs(true), this.tabs(false)].filter((t) => t !== null).map((tabs) => {
+      const room = (side: Side) => (tabs.some((t) => t.side === side) ? TAB : 0);
       const pad = { top: room("top"), right: room("right"), bottom: room("bottom"), left: room("left") };
       return { tabs, pad, k: Math.min((w - pad.left - pad.right) / v.w, (ht - pad.top - pad.bottom) / v.h) };
     });
-    const { tabs, pad, k } = plans[1].k > plans[0].k + 0.001 ? plans[1] : plans[0];
+    const { tabs, pad, k } = plans[1]?.k > plans[0].k + 0.001 ? plans[1] : plans[0];
     this.frame.style.padding = `${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px`;
     this.frame.replaceChildren(this.canvas, ...tabs.map(({ cell, side, area, corner }) => {
       const flat = side === "top" || side === "bottom";
@@ -173,7 +212,14 @@ export class DrawPad {
       if (corner) { style[corner] = `${pad[corner]}px`; style["max-width"] = `${(v.w * k) / 2 - 4}px`; }
       else if (flat) { style.left = `${pad.left + (area.x - v.x + area.w / 2) * k}px`; style["max-width"] = `${area.w * k - 4}px`; }
       else { style.top = `${pad.top + (area.y - v.y + area.h / 2) * k}px`; style["max-height"] = `${area.h * k - 4}px`; }
-      return h("div", { class: `tab ${corner ? "corner" : flat ? "flat" : "tall"}`, style }, h("b", {}, cell.name), h("span", {}, "的畫"));
+      const look = `tab ${corner ? "corner" : flat ? "flat" : "tall"}`, text = [h("b", {}, cell.name), h("span", {}, "的畫")];
+      if (!this.foldable) return h("div", { class: look, style }, ...text);
+      const folded = this.folded(cell);
+      return h("button", { class: look, style, title: folded ? "展開" : "摺疊", "aria-expanded": String(!folded), "data-tab": cell.playerId, onclick: () => {
+        if (this.locked || this.current) return;
+        this.toggle(cell);
+        this.frame.querySelector<HTMLElement>(`[data-tab="${cell.playerId}"]`)?.focus({ preventScroll: true });
+      } }, ...text, h("span", { "aria-hidden": "true" }, folded ? "＋" : "－"));
     }));
     this.canvas.style.width = `${this.view.w * k}px`;
     this.canvas.style.height = `${this.view.h * k}px`;
@@ -225,18 +271,17 @@ export class DrawPad {
     ctx.fillText("在這裡畫", c.x + c.w / 2, c.y + c.h / 2);
   }
 
-  /** 每個鄰居的名牌要放在畫布的哪一側 */
-  private tabs(beside: boolean): Tab[] {
+  /** 每個鄰居的名牌要放在畫布的哪一側；放角落會和別的名牌擠在一起時回傳 null */
+  private tabs(beside: boolean): Tab[] | null {
     const v = this.view, found = this.neighbors.map((cell) => ({ cell, area: overlap(cell.rect, v)! }))
-      .filter(({ area }) => area.w > PEEK || area.h > PEEK); // 斜對角只露出一小塊，不標
-    const strip = (area: Rect) => area.w <= PEEK;
+      .filter(({ area }) => area.w > PEEK + 0.5 || area.h > PEEK + 0.5); // 斜對角只露出一小塊，不標
+    const strip = (area: Rect) => area.w <= PEEK + 0.5, at = (area: Rect) => (area.x <= v.x + 0.5 ? "left" : "right");
     const edge = (area: Rect): Side => (area.y <= v.y + 0.5 ? "top" : "bottom");
-    const free: Side = found.some(({ area }) => !strip(area) && edge(area) === "top") ? "bottom" : "top";
-    return found.map(({ cell, area }) => {
-      if (!strip(area)) return { cell, area, side: edge(area) };
-      const at = area.x <= v.x + 0.5 ? "left" : "right";
-      return beside ? { cell, area, side: at } : { cell, area, side: free, corner: at };
-    });
+    const strips = found.filter(({ area }) => strip(area)), used = new Set(found.filter(({ area }) => !strip(area)).map(({ area }) => edge(area)));
+    if (!beside && (used.size > 1 || new Set(strips.map(({ area }) => at(area))).size < strips.length)) return null;
+    const free: Side = used.has("top") ? "bottom" : "top";
+    return found.map(({ cell, area }) => !strip(area) ? { cell, area, side: edge(area) }
+      : beside ? { cell, area, side: at(area) } : { cell, area, side: free, corner: at(area) });
   }
 
   private renderTools() {
@@ -257,12 +302,10 @@ export class DrawPad {
         h("button", { class: "tool", "aria-pressed": String(this.erasing), onclick: pick(() => { this.erasing = !this.erasing; }) }, "橡皮擦"),
         h("button", { class: "tool", onclick: () => this.undo() }, "復原"),
         h("button", { class: "tool", onclick: () => this.clear() }, "全部清掉"),
-        this.canZoom() && h("button", { class: "tool", onclick: pick(() => {
-          if (this.current) return;
-          this.whole = !this.whole;
-          this.updateView();
-          this.fit();
-        }) }, this.whole ? "放大我的" : "看全圖")),
+        this.foldable && h("button", { class: "tool", onclick: () => {
+          if (!this.current) this.show(viewRect("coop", this.expanded ? "edge" : "all", this.cell));
+        } }, this.expanded ? "全部摺疊" : "全部展開"),
+      ),
     );
   }
 }
