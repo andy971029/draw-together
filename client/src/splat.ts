@@ -80,28 +80,39 @@ export function showSplat(app: HTMLElement, s: Splat, color: string): void {
   const el = (s.anchor && app.querySelector<HTMLElement>(`[data-anchor="${CSS.escape(s.anchor)}"]`)) || app;
   const box = el.getBoundingClientRect(), base = app.getBoundingClientRect();
   const sh = shape(s.seed, window.innerWidth < 600 ? 0.75 : 1);
-  const size = Math.ceil(sh.R * 11), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const size = Math.ceil(sh.R * 11);
   const canvas = h("canvas", {
     // 紙上用色彩相乘，底下的字仍然看得清楚；深色墊子上則直接蓋上去
-    class: el.closest(".sheet, .piece") ? "splat on-paper" : "splat", "aria-hidden": "true",
+    class: el.closest(".sheet, .piece, .logo") ? "splat on-paper" : "splat", "aria-hidden": "true",
     style: { left: `${box.left - base.left + s.x * box.width - size / 2}px`, top: `${box.top - base.top + s.y * box.height - size / 2}px`, width: `${size}px`, height: `${size}px` },
   });
-  canvas.width = canvas.height = size * dpr;
-  const ctx = canvas.getContext("2d")!;
   const old = app.querySelectorAll(".splat");
   if (old.length >= MAX_ON_SCREEN) old[0].remove();
   app.append(canvas);
+  fly(canvas, sh, size, color);
+  setTimeout(() => canvas.classList.add("dry"), STAY_MS);
+  setTimeout(() => canvas.remove(), STAY_MS + FADE_MS);
+}
 
-  const start = performance.now(), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** 不會乾掉的顏料，給首頁當裝飾。x、y 是在容器裡的百分比 */
+export function stain(x: number, y: number, scale: number, color: string, seed: number, delay: number): HTMLElement {
+  const sh = shape(seed, scale), size = Math.ceil(sh.R * 11);
+  const canvas = h("canvas", { style: { left: `calc(${x}% - ${size / 2}px)`, top: `calc(${y}% - ${size / 2}px)`, width: `${size}px`, height: `${size}px` } });
+  fly(canvas, sh, size, color, delay);
+  return canvas;
+}
+
+function fly(canvas: HTMLCanvasElement, sh: ReturnType<typeof shape>, size: number, color: string, delay = 0) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), ctx = canvas.getContext("2d")!;
+  canvas.width = canvas.height = size * dpr;
+  const start = performance.now() + delay, still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const frame = (now: number) => {
     const t = still ? 1 : Math.min(1, Math.max(0, (now - start) / FLY_MS));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
     ctx.translate(size / 2, size / 2);
-    paint(ctx, sh, color, t);
+    if (t > 0) paint(ctx, sh, color, t);
     if (t < 1 && canvas.isConnected) requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
-  setTimeout(() => canvas.classList.add("dry"), STAY_MS);
-  setTimeout(() => canvas.remove(), STAY_MS + FADE_MS);
 }

@@ -2,8 +2,10 @@ import {
   BOARD, MAX_PLAYERS, PROTOCOL, SPLAT_INTERVAL_MS, MIN_PLAYERS, ROUNDS, SECONDS, drawCell, layout,
   type ClientMsg, type Device, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
 } from "../../shared/game.ts";
+import "@fontsource-variable/noto-sans-tc";
 import { h, toast } from "./dom.ts";
 import { DrawPad } from "./draw.ts";
+import { decor, demoStrip, nextColor } from "./home.ts";
 import { locate, showSplat } from "./splat.ts";
 import { DIFFICULTY_NAMES, customTopics, openTopics } from "./topics.ts";
 
@@ -14,6 +16,12 @@ const MODES: Record<Mode, { name: string; desc: string }> = {
 };
 
 const DEVICE: Device = matchMedia("(pointer: coarse)").matches ? "mobile" : "desktop";
+
+// iPhone、iPad 點輸入框會自動放大畫面。加上 maximum-scale 就不會，而且 iOS 仍然可以用兩指縮放；
+// Android 會連兩指縮放一起鎖住，所以只給 iOS
+if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+  document.querySelector<HTMLMetaElement>('meta[name="viewport"]')!.content += ", maximum-scale=1";
+}
 
 // ---------- 連線 ----------
 // 發布到 GitHub Pages 時由 client/.env.pages 指定後端；本機則連同一台主機
@@ -192,14 +200,14 @@ function deviceIcon(device: Device) {
 // 掛在 #app 而不是 document：iOS 的 Safari 才會對一般區塊觸發 click
 let lastSplat = -Infinity;
 app.addEventListener("click", (e) => {
-  const mine = !pad && state?.players.find((p) => p.id === me);
-  if (!mine || performance.now() - lastSplat < SPLAT_INTERVAL_MS) return;
+  const color = !state ? nextColor() : !pad && state.players.find((p) => p.id === me)?.color;
+  if (!color || performance.now() - lastSplat < SPLAT_INTERVAL_MS) return;
   const at = locate(app, e);
   if (!at) return;
   lastSplat = performance.now();
   const splat = { ...at, seed: Math.floor(Math.random() * 2 ** 31) };
-  showSplat(app, splat, mine.color);
-  send({ t: "splat", splat });
+  showSplat(app, splat, color);
+  if (state) send({ t: "splat", splat });
 });
 
 function homeView(): Node[] {
@@ -222,11 +230,14 @@ function homeView(): Node[] {
   const create = h("button", { type: "button", class: invited ? "btn" : "btn primary", onclick: () => go((n) => ({ t: "create", name: n, device: DEVICE })) }, "開新房間");
   const joinRow = h("div", { class: "join-row" }, h("label", { for: "code" }, "房號"), code, h("button", { class: invited ? "btn primary" : "btn" }, "加入房間"));
   return [
-    h("h1", { class: "logo", "aria-label": "一人畫一塊" }, ...[..."一人畫一塊"].map((c) => h("span", { "aria-hidden": "true" }, c))),
-    h("form", { class: "sheet home", onsubmit: join },
+    decor(),
+    h("h1", { class: "logo", "aria-label": "一人畫一塊" }, ...[..."一人畫一塊"].map((c, i) =>
+      h("span", { "aria-hidden": "true", "data-anchor": `logo-${i}`, style: { "--i": String(i) } }, c))),
+    h("form", { class: "sheet home", "data-anchor": "home", onsubmit: join },
       h("p", { class: "lead" }, "最多 6 人畫畫 | AI 評審打分數"),
       h("label", { for: "name" }, "你的名字"), name,
       ...(invited ? [joinRow, create] : [create, joinRow])),
+    demoStrip() as unknown as HTMLElement,
   ];
 }
 
