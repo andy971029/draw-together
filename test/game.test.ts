@@ -3,7 +3,9 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WebSocket } from "ws";
-import { BOARD, PROTOCOL, layout, viewRect, visibleParts, type ClientMsg, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke } from "../shared/game.ts";
+import { createCanvas } from "@napi-rs/canvas";
+import { flood, trace } from "../client/src/fill.ts";
+import { BOARD, MAX_FILL_POINTS, PROTOCOL, drawCell, layout, viewRect, visibleParts, type ClientMsg, type Ctx, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke } from "../shared/game.ts";
 import { createApp } from "../server/app.ts";
 import { renderPng, toItem, type Judge } from "../server/judge.ts";
 import { cleanSplat, cleanStroke, cleanTopics } from "../server/room.ts";
@@ -41,6 +43,41 @@ test("拒絕不合法的筆畫", () => {
   for (const bad of [null, { color: "red", size: 5, pts: [1, 2] }, { color: "#112233", size: 999, pts: [1, 2] },
     { color: "#112233", size: 5, pts: [1] }, { color: "#112233", size: 5, pts: [1, "x"] }, { color: "#112233", size: 5, pts: [1, 1e9] }])
     assert.equal(cleanStroke(bad), null);
+});
+
+test("顏料桶：填滿封閉範圍、不漏出去、留下洞、重填不會變胖，鄰居只收到邊邊", () => {
+  const [left] = layout("coop", 2), ring = (r: number, size = 6): Stroke => ({
+    color: "#1b1b1f", size, pts: Array.from({ length: 65 }, (_, i) => [300 + r * Math.cos(i / 32 * Math.PI), 400 + r * Math.sin(i / 32 * Math.PI)]).flat(),
+  });
+  const pixels = (strokes: Stroke[]) => {
+    const ctx = createCanvas(left.w, left.h).getContext("2d");
+    drawCell(ctx as unknown as Ctx, left, strokes);
+    return ctx.getImageData(0, 0, left.w, left.h).data;
+  };
+  const pour = (strokes: Stroke[], x: number, y: number, color: string): Stroke => {
+    const t = trace(flood(pixels(strokes.map((s) => (s.loops ? { ...s, size: 0 } : s))), left.w, left.h, x, y, color)!, left.w, left.h);
+    return { color, size: 2, ...t };
+  };
+  const count = (s: Stroke[], [r, g, b]: number[]) => { const d = pixels(s); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] === r && d[i + 1] === g && d[i + 2] === b) n++; return n; };
+  const drawing = [ring(200), ring(80)], red = pour(drawing, 300, 270, "#d7263d"), RED = [215, 38, 61];
+  assert.equal(red.loops!.length, 2); // 外框和中間的洞
+  assert.ok(cleanStroke(red));
+  const area = count([...drawing, red], RED), ideal = Math.PI * (197 ** 2 - 83 ** 2);
+  assert.ok(Math.abs(area / ideal - 1) < 0.03, `${area} / ${ideal}`);
+  assert.equal(count([...drawing, red], [255, 255, 255]) > 600 * 800 - Math.PI * 206 ** 2, true); // 外面和洞裡還是白的
+  let all: Stroke[] = [...drawing, red];
+  for (let i = 0; i < 6; i++) all = [...all, pour(all, 300, 270, i % 2 ? "#d7263d" : "#2463c9")];
+  assert.ok(Math.abs(count(all, RED) / area - 1) < 0.01);
+  assert.equal(flood(pixels(all), left.w, left.h, 300, 270, "#d7263d"), null); // 已經是這個顏色
+  const white = pour([], 5, 5, "#ffd23f"), view = viewRect("coop", "edge", layout("coop", 2)[1]);
+  assert.equal(count([white], [255, 210, 63]), 600 * 800); // 空白畫布整格填滿
+  const [part] = visibleParts([white], view);
+  assert.ok(Math.min(...part.pts.filter((_, i) => i % 2 === 0)) >= view.x - 3);
+  assert.equal(visibleParts([red], view).length, 0);
+  // 亂塗到很碎也不會超過上限
+  const noise = new Uint8Array(600 * 800).map((_, i) => (i * 7919 % 13 < 9 ? 1 : 0)), big = trace(noise, 600, 800);
+  assert.ok(big.pts.length <= MAX_FILL_POINTS * 2);
+  for (const bad of [[], [4], [6, 8], [7], ["x"], [red.pts.length + 2], "x"]) assert.equal(cleanStroke({ ...red, loops: bad }), null);
 });
 
 test("總分由程式加權，超出範圍的分數會被夾住", () => {

@@ -1,7 +1,7 @@
 // 前後端共用：畫板尺寸、切割方式、訊息格式。
 
 /** 前後端分開部署；訊息格式不相容時加 1，舊網頁會被要求重新整理 */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 export const BOARD = { w: 1200, h: 800 };
 export const PEEK = 48; // 「看邊邊」時，看得到鄰居邊界的寬度
@@ -10,6 +10,7 @@ export const TOPIC_LENGTH = 20;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;
 export const MAX_STROKE_POINTS = 1000;
+export const MAX_FILL_POINTS = 4000; // 顏料桶一次填色的輪廓點數
 export const ROUNDS = [1, 3, 5, 8];
 export const SECONDS = [45, 60, 90, 120];
 
@@ -20,8 +21,11 @@ export type CustomTopics = Record<Difficulty, string[]>;
 export type Device = "mobile" | "desktop";
 export type Phase = "lobby" | "drawing" | "judging" | "result" | "final";
 export interface Rect { x: number; y: number; w: number; h: number }
-/** pts 是攤平的 [x0,y0,x1,y1,...]，使用整張畫板的座標 */
-export interface Stroke { color: string; size: number; pts: number[] }
+/**
+ * pts 是攤平的 [x0,y0,x1,y1,...]，使用整張畫板的座標。
+ * 有 loops 的是顏料桶填的色塊：pts 依序是好幾圈輪廓，loops 是每一圈在 pts 裡結束的位置，size 是往外多蓋的寬度。
+ */
+export interface Stroke { color: string; size: number; pts: number[]; loops?: number[] }
 export interface Settings { mode: Mode; difficulty: Difficulty; peek: Peek; ai: boolean; rounds: number; seconds: number }
 export interface Cell { playerId: string; name: string; color: string; device: Device; rect: Rect }
 
@@ -111,6 +115,11 @@ export function visibleParts(strokes: Stroke[], view: Rect): Stroke[] {
       Math.max(ax, bx) >= view.x - m && Math.min(ax, bx) <= view.x + view.w + m &&
       Math.max(ay, by) >= view.y - m && Math.min(ay, by) <= view.y + view.h + m;
     const p = s.pts;
+    if (s.loops) {
+      const part = clipFill(s, { x: view.x - m - 1, y: view.y - m - 1, w: view.w + s.size + 2, h: view.h + s.size + 2 });
+      if (part) out.push(part);
+      continue;
+    }
     if (p.length === 2) {
       if (hit(p[0], p[1], p[0], p[1])) out.push(s);
       continue;
@@ -128,6 +137,31 @@ export function visibleParts(strokes: Stroke[], view: Rect): Stroke[] {
   return out;
 }
 
+const eachLoop = (s: Stroke) => s.loops!.map((end, i) => s.pts.slice(i ? s.loops![i - 1] : 0, end));
+
+/** 把色塊裁到 r 的範圍內，逐一切掉四個邊以外的部分 */
+function clipFill(s: Stroke, r: Rect): Stroke | null {
+  const pts: number[] = [], loops: number[] = [];
+  for (let p of eachLoop(s)) {
+    for (const [axis, sign, limit] of [[0, 1, r.x], [0, -1, r.x + r.w], [1, 1, r.y], [1, -1, r.y + r.h]]) {
+      const next: number[] = [], n = p.length;
+      for (let i = 0; i < n; i += 2) {
+        const j = (i + 2) % n, a = (p[i + axis] - limit) * sign, b = (p[j + axis] - limit) * sign;
+        if (a >= 0) next.push(p[i], p[i + 1]);
+        if (a >= 0 !== b >= 0) {
+          const t = a / (a - b);
+          next.push(...[0, 1].map((k) => Math.round((p[i + k] + (p[j + k] - p[i + k]) * t) * 10) / 10));
+        }
+      }
+      p = next;
+    }
+    if (p.length < 6) continue;
+    for (const n of p) pts.push(n);
+    loops.push(pts.length);
+  }
+  return loops.length ? { ...s, pts, loops } : null;
+}
+
 /** 瀏覽器 Canvas 與伺服器端 canvas 都符合的最小介面 */
 export interface Ctx {
   fillStyle: unknown; strokeStyle: unknown; lineWidth: number; lineCap: string; lineJoin: string;
@@ -137,13 +171,26 @@ export interface Ctx {
   arc(x: number, y: number, r: number, a: number, b: number): void;
   moveTo(x: number, y: number): void; lineTo(x: number, y: number): void;
   quadraticCurveTo(a: number, b: number, c: number, d: number): void;
-  stroke(): void; fill(): void;
+  closePath(): void; stroke(): void; fill(rule?: "nonzero" | "evenodd"): void;
 }
 
 export function drawStroke(ctx: Ctx, s: Stroke): void {
   const p = s.pts, n = p.length;
   if (n < 2) return;
   ctx.beginPath();
+  if (s.loops) {
+    for (const l of eachLoop(s)) {
+      ctx.moveTo(l[0], l[1]);
+      for (let i = 2; i < l.length; i += 2) ctx.lineTo(l[i], l[i + 1]);
+      ctx.closePath();
+    }
+    ctx.fillStyle = ctx.strokeStyle = s.color;
+    ctx.fill("evenodd");
+    ctx.lineWidth = s.size;
+    ctx.lineJoin = "round";
+    if (s.size > 0) ctx.stroke();
+    return;
+  }
   if (n === 2) {
     ctx.fillStyle = s.color;
     ctx.arc(p[0], p[1], s.size / 2, 0, Math.PI * 2);

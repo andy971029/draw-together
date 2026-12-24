@@ -167,6 +167,7 @@ button.tab.tall { padding: 8px 1px 0; }
 .tab.flat { transform: translateX(-50%); }
 .tab.tall { padding: 8px 1px; writing-mode: vertical-rl; text-orientation: upright; transform: translateY(-50%); }
 .stage canvas { display: block; touch-action: none; cursor: crosshair; background: #fff; }
+.stage canvas.pour { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg stroke='%231c2b27' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M16 4 28 16 18 26 6 14Z' fill='%23fff'/%3E%3Cpath d='M8 13h17l-7 13L6 14Z' fill='%23ffd23f'/%3E%3Cpath d='M4 28C1 25 3 21 5 16c3 5 4 9-1 12Z' fill='%23ffd23f'/%3E%3C/g%3E%3C/svg%3E") 4 28, crosshair; }
 .stage.locked { opacity: .6; pointer-events: none; }
 .dock { width: 100%; max-width: 1200px; background: var(--paper); border-radius: 4px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: space-between; align-items: center; }
 .tools, .dock-side, .swatches, .sizes, .actions, .people { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -257,9 +258,21 @@ button.tab.tall { padding: 8px 1px 0; }
   .dock { padding: 8px; gap: 8px; }
 }
 
+/* 手機（直式與橫式）的字級：內文 18、次要文字 16 */
+@media (max-width: 560px), (max-height: 500px) and (orientation: landscape) {
+  body { font-size: 18px; }
+  .note, .mode > span:last-child, .demo, .parts, .tag, .heart, .people, .tool { font-size: 16px; }
+  .caption .tag, .tab { font-size: 15px; }
+  .off .gone { font-size: 14px; }
+  .device svg, .crown svg { width: 19px; height: 19px; }
+  .host-tab, .topic-panel h3 { font-size: 18px; }
+  .score h2 { font-size: 19px; }
+  .final h2 { font-size: 21px; }
+  .ranking em { font-size: 22px; }
+}
+
 /* 直式手機 */
 @media (max-width: 560px) {
-  .screen-home { font-size: 18px; }
   .logo { gap: 3px; }
   .logo span { width: 17.6vw; height: 25vw; font-size: 13.4vw; }
   .screen-lobby { gap: 4px; }
@@ -269,7 +282,7 @@ button.tab.tall { padding: 8px 1px 0; }
   .seats { grid-template-columns: 1fr 1fr; gap: 6px; }
   .seats li { min-width: 0; gap: 4px; padding: 6px 7px; min-height: 44px; }
   .seats b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .seats .you { font-size: 14px; }
+  .seats .you { font-size: 15px; }
   .modes { grid-template-columns: 1fr; gap: 8px; }
   .mode { padding: 10px; }
   .watching { padding: 30px 8px 12px; margin-left: -8px; margin-right: -8px; }
@@ -282,25 +295,26 @@ button.tab.tall { padding: 8px 1px 0; }
   .lobby .foot .btn { width: 100%; }
   .side .foot { position: sticky; bottom: 0; padding: 10px 0; background: var(--mat); }
   .side .foot .btn { flex: 1; padding: 8px; }
-  .tag { left: 3px; bottom: 3px; max-width: calc(100% - 6px); padding: 0 5px; gap: 3px; border-left-width: 4px; font-size: 14px; }
-  .tag svg { width: 12px; height: 12px; }
+  .tag { left: 3px; bottom: 3px; max-width: calc(100% - 6px); padding: 0 5px; gap: 3px; border-left-width: 4px; }
+  .tag svg { width: 14px; height: 14px; }
   .score { grid-template-columns: 60px 1fr; }
   .total { font-size: 38px; }
-  .final h1 { font-size: 26px; }
+  .final h1 { font-size: 28px; }
+  .topic h1 { font-size: 30px; }
   .topic-dialog { padding: 14px; }
 
   .topic { gap: 10px; }
-  .where { flex-direction: column; gap: 4px; font-size: 15px; }
+  .where { flex-direction: column; gap: 4px; font-size: 16px; }
   .where .mini { width: 72px; height: 48px; }
-  .where .mine { font-size: 15px; }
+  .where .mine { font-size: 16px; }
   .tools { width: 100%; gap: 8px; justify-content: space-between; }
   .swatches { width: 100%; display: grid; grid-template-columns: repeat(6, 1fr); justify-items: center; gap: 6px 0; }
   .sizes { gap: 2px; }
   .size { width: 34px; height: 40px; }
   .actions { gap: 4px; }
-  .tool { padding: 4px 8px; font-size: 14px; }
+  .tool { padding: 4px 8px; }
   .dock-side { width: 100%; flex-wrap: nowrap; gap: 10px; }
-  .people { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; font-size: 14px; white-space: nowrap; touch-action: pan-x; }
+  .people { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; touch-action: pan-x; }
   .dock .btn { flex: none; min-height: 44px; padding: 4px 16px; }
 }
 
@@ -309,7 +323,7 @@ button.tab.tall { padding: 8px 1px 0; }
   .screen-drawing { display: grid !important; grid-template-columns: 108px minmax(0, 1fr) 204px; grid-template-rows: minmax(0, 1fr); }
   .screen-drawing .topic { flex-direction: column; align-items: flex-start; justify-content: flex-start; height: 100%; }
   .screen-drawing .topic h1 { font-size: 22px; overflow-wrap: anywhere; }
-  .screen-drawing .topic .where { flex-direction: column; align-items: flex-start; gap: 4px; margin: 0; font-size: 14px; }
+  .screen-drawing .topic .where { flex-direction: column; align-items: flex-start; gap: 4px; margin: 0; font-size: 16px; }
   .screen-drawing .where .mini { width: 90px; height: 60px; }
   .screen-drawing .clock { margin-top: auto; font-size: 44px; }
   .screen-drawing .stage { height: 100%; }
@@ -320,7 +334,7 @@ button.tab.tall { padding: 8px 1px 0; }
   .sizes { justify-content: space-between; flex-wrap: nowrap; gap: 2px; }
   .size { width: 38px; height: 36px; }
   .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .tool { padding: 2px 6px; font-size: 14px; min-height: 38px; }
+  .tool { padding: 2px 6px; min-height: 38px; }
   .dock-side { margin-top: auto; }
   .dock-side .people { display: none; }
   .dock .btn { width: 100%; min-height: 42px; padding: 4px; }
@@ -329,3 +343,5 @@ button.tab.tall { padding: 8px 1px 0; }
   .board { width: min(100%, calc((100dvh - 120px) * 1.5)); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+/* 很窄的手機：粗細與工具要擠在同一排 */
+@media (max-width: 360px) { .tab { padding: 1px 4px; font-size: 14px; } .tab .fold { margin-left: 4px; } .kinds .tool { padding: 4px 6px; } .sizes { gap: 0; } .size { width: 31px; } }

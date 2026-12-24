@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  BOARD, MAX_CUSTOM_TOPICS, MAX_PLAYERS, SPLAT_INTERVAL_MS, MAX_STROKE_POINTS, MIN_PLAYERS, ROUNDS, SECONDS, TOPIC_LENGTH, layout, viewRect, visibleParts,
+  BOARD, MAX_CUSTOM_TOPICS, MAX_PLAYERS, SPLAT_INTERVAL_MS, MAX_FILL_POINTS, MAX_STROKE_POINTS, MIN_PLAYERS, ROUNDS, SECONDS, TOPIC_LENGTH, layout, viewRect, visibleParts,
   type Cell, type ClientMsg, type CustomTopics, type Device, type Difficulty, type Judgement, type Phase, type RoomState, type ServerMsg, type Settings, type Splat, type Stroke,
 } from "../shared/game.ts";
 import { JudgeError, type Judge } from "./judge.ts";
@@ -304,12 +304,17 @@ export class Room {
 }
 
 export function cleanStroke(s: unknown): Stroke | null {
-  const { color, size, pts } = (s ?? {}) as Partial<Stroke>;
+  const { color, size, pts, loops } = (s ?? {}) as Partial<Stroke>;
   if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) return null;
   if (typeof size !== "number" || !(size >= 1 && size <= 120)) return null;
-  if (!Array.isArray(pts) || pts.length < 2 || pts.length % 2 || pts.length > MAX_STROKE_POINTS * 2) return null;
+  if (!Array.isArray(pts) || pts.length < 2 || pts.length % 2 || pts.length > (loops ? MAX_FILL_POINTS : MAX_STROKE_POINTS) * 2) return null;
   if (!pts.every((n) => Number.isFinite(n) && n >= -100 && n <= BOARD.w + 100)) return null;
-  return { color, size, pts: pts.map((n) => Math.round(n * 10) / 10) };
+  const clean = { color, size, pts: pts.map((n) => Math.round(n * 10) / 10) };
+  if (loops === undefined) return clean;
+  // 每一圈至少三個點，最後一圈剛好用完所有的點
+  if (!Array.isArray(loops) || loops.length > MAX_FILL_POINTS || loops.at(-1) !== pts.length) return null;
+  if (!loops.every((end, i) => Number.isInteger(end) && end % 2 === 0 && end - (i ? loops[i - 1] : 0) >= 6)) return null;
+  return { ...clean, loops: [...loops] };
 }
 
 export function cleanSplat(s: unknown): Splat | null {

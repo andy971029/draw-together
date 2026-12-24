@@ -1,5 +1,6 @@
 import { BOARD, MAX_STROKE_POINTS, PEEK, drawCell, drawStroke, viewRect, type Cell, type ClientMsg, type PeekCell, type Rect, type Settings, type Stroke } from "../../shared/game.ts";
 import { h } from "./dom.ts";
+import { bucket } from "./fill.ts";
 
 const COLORS: [string, string][] = [
   ["#1b1b1f", "黑"], ["#8a8d91", "灰"], ["#d7263d", "紅"], ["#f58a1f", "橘"], ["#ffd23f", "黃"], ["#3aa655", "綠"],
@@ -49,7 +50,7 @@ export class DrawPad {
   private tap: { who: Cell; x: number; y: number } | null = null; // 按在鄰居的畫布上，放開前沒移動就算點擊
   private color = COLORS[0][0];
   private size = SIZES[1];
-  private erasing = false;
+  private tool: "brush" | "bucket" | "eraser" = "brush";
   private locked = false;
   private queued = false;
   private observer = new ResizeObserver(() => this.fit());
@@ -136,13 +137,24 @@ export class DrawPad {
     this.canvas.setPointerCapture(e.pointerId);
     const at = this.at(e), who = this.neighborAt(at);
     this.tap = who && { who, x: e.clientX, y: e.clientY };
-    this.current = { color: this.erasing ? WHITE : this.color, size: this.size, pts: at };
+    if (this.tool === "bucket") {
+      if (!who) this.pour(at);
+      return;
+    }
+    this.current = { color: this.tool === "eraser" ? WHITE : this.color, size: this.size, pts: at };
     this.queue();
   };
+  private pour(at: number[]) {
+    const c = this.cell, near = 8;
+    if (at[0] < c.x - near || at[0] > c.x + c.w + near || at[1] < c.y - near || at[1] > c.y + c.h + near) return; // 點在鄰居那邊
+    this.current = bucket(c, this.strokes, this.color, at);
+    this.commit();
+  }
   private move = (e: PointerEvent) => {
     if (this.pointer === null) this.canvas.style.cursor = this.neighborAt(this.at(e)) ? "pointer" : "";
-    if (e.pointerId !== this.pointer || !this.current) return;
+    if (e.pointerId !== this.pointer) return;
     if (this.tap && Math.hypot(e.clientX - this.tap.x, e.clientY - this.tap.y) > 8) this.tap = null;
+    if (!this.current) return;
     const events = e.getCoalescedEvents?.() ?? [];
     for (const ev of events.length ? events : [e]) {
       const pts = this.current.pts, [x, y] = this.at(ev);
@@ -292,21 +304,25 @@ export class DrawPad {
   }
 
   private renderTools() {
+    const kind = (tool: "bucket" | "eraser", name: string) => h("button", {
+      class: "tool", "aria-pressed": String(this.tool === tool), onclick: pick(() => { this.tool = this.tool === tool ? "brush" : tool; }),
+    }, name);
+    this.canvas.classList.toggle("pour", this.tool === "bucket");
     const pick = (fn: () => void) => () => { fn(); this.renderTools(); };
     this.tools.replaceChildren(
       h("div", { class: "swatches", role: "group", "aria-label": "顏色" },
         ...COLORS.map(([c, name]) => h("button", {
           class: "swatch", style: { "--c": c }, "aria-label": name, title: name,
-          "aria-pressed": String(!this.erasing && this.color === c),
-          onclick: pick(() => { this.color = c; this.erasing = false; }),
+          "aria-pressed": String(this.tool !== "eraser" && this.color === c),
+          onclick: pick(() => { this.color = c; if (this.tool === "eraser") this.tool = "brush"; }),
         }))),
       h("div", { class: "sizes", role: "group", "aria-label": "筆刷粗細" },
         ...SIZES.map((s, i) => h("button", {
-          class: "size", "aria-label": `粗細 ${i + 1}`, "aria-pressed": String(this.size === s),
-          style: { "--d": `${[5, 10, 17, 26][i]}px` }, onclick: pick(() => { this.size = s; }),
+          class: "size", "aria-label": `粗細 ${i + 1}`, "aria-pressed": String(this.tool !== "bucket" && this.size === s),
+          style: { "--d": `${[5, 10, 17, 26][i]}px` }, onclick: pick(() => { this.size = s; if (this.tool === "bucket") this.tool = "brush"; }),
         }))),
+      h("div", { class: "actions kinds", role: "group", "aria-label": "工具" }, kind("bucket", "顏料桶"), kind("eraser", "橡皮擦")),
       h("div", { class: "actions" },
-        h("button", { class: "tool", "aria-pressed": String(this.erasing), onclick: pick(() => { this.erasing = !this.erasing; }) }, "橡皮擦"),
         h("button", { class: "tool", onclick: () => this.undo() }, "復原"),
         h("button", { class: "tool", onclick: () => this.clear() }, "全部清掉"),
         this.foldable && h("button", { class: "tool", onclick: () => {
