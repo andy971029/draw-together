@@ -91,6 +91,10 @@ function receive(m: ServerMsg) {
       break;
     case "state":
       if (state) announce(m.state.players.filter((p) => p.id !== me && !state!.players.some((x) => x.id === p.id)).map((p) => p.name));
+      if (state && state.hostId !== m.state.hostId) {
+        const boss = m.state.players.find((p) => p.id === m.state.hostId);
+        if (boss) toast(boss.id === me ? "你現在是房主了" : `${boss.name} 現在是房主`);
+      }
       state = m.state;
       deadline = performance.now() + state.remainingMs;
       render();
@@ -232,6 +236,25 @@ function miniLayout(mode: Mode, n: number) {
   })));
 }
 
+/** 房主挑一個人接手；名單會跟著進出的人更新 */
+function openTransfer() {
+  const list = h("ul", { class: "heirs" });
+  const dialog = h("dialog", { class: "sheet topic-dialog transfer", "aria-label": "轉讓房主" },
+    h("header", {}, h("h2", {}, "要把房主交給誰？"), h("button", { type: "button", class: "tool", onclick: () => dialog.close() }, "取消")), list);
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  fillTransfer();
+  dialog.showModal();
+}
+function fillTransfer() {
+  const dialog = document.querySelector<HTMLDialogElement>("dialog.transfer"), others = state!.players.filter((p) => p.id !== me);
+  if (!dialog) return;
+  if (!isHost() || !others.length) return dialog.close();
+  fill(dialog.querySelector<HTMLElement>(".heirs")!, others.map((p) => p.id).join(), () => others.map((p) => h("li", {},
+    h("button", { type: "button", onclick: () => { send({ t: "host", target: p.id }); dialog.close(); } }, dot(p.color), h("b", {}, p.name), deviceIcon(p.device)))));
+}
+
 function lobbyView(): Node[] {
   const seats = h("ul", { class: "seats" }), settings = h("div", { class: "settings" }), foot = h("div", { class: "foot" });
   const copy = async () => {
@@ -261,7 +284,8 @@ function lobbyView(): Node[] {
     settings.style.setProperty("--c", boss?.color ?? "");
     settings.style.setProperty("--on-c", boss ? textOn(boss.color) : "");
     settings.replaceChildren(
-      host ? h("p", { class: "note", "data-anchor": "set-title" }, "你是房主，點選項就能設定。")
+      host ? h("div", { class: "note host-note", "data-anchor": "set-title" }, h("p", {}, "你是房主，點選項就能設定。"),
+        s.players.length > 1 && h("button", { class: "tool", onclick: openTransfer }, "轉讓房主"))
         : h("h2", { class: "host-tab", "data-anchor": "set-title" }, h("span", {}, "房主"), h("b", {}, boss?.name ?? ""), h("span", {}, "設定中")),
       h("div", { class: "modes", role: "group", "aria-label": "玩法", "data-anchor": "set-mode" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
         option("mode", m, "mode", miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
@@ -272,6 +296,7 @@ function lobbyView(): Node[] {
       choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])),
       choices("AI 評審", "ai", [[true, "開啟"], [false, "關閉"]]));
     before = s.settings;
+    fillTransfer();
     const enough = s.players.length >= MIN_PLAYERS;
     fill(foot, `${host}|${enough}|${hostName()}`, () => [host
       ? h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start", topics: customTopics() }) }, enough ? "開始作畫" : "再等 1 個人就能開始")

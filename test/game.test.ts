@@ -305,6 +305,29 @@ test("噴濺會轉送給其他人，但不打擾正在畫圖的人，並帶上�
   } finally { a.ws.terminate(); b.ws.terminate(); c.ws.terminate(); app.close(); }
 });
 
+test("只有房主能轉讓房主，新房主接手設定權", async () => {
+  const app = createApp(async () => assert.fail()).listen(0);
+  await once(app, "listening");
+  const port = (app.address() as AddressInfo).port, a = new Client(port), b = new Client(port);
+  try {
+    await Promise.all([a, b].map((x) => once(x.ws, "open")));
+    a.send({ t: "create", name: "A" });
+    await a.until("開房", () => !!a.state);
+    b.send({ t: "join", code: a.state.code, name: "B" });
+    await b.until("加入", () => b.state?.players.length === 2);
+    b.send({ t: "host", target: b.id }); // 不是房主，不能搶
+    a.send({ t: "host", target: "nobody" });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(a.state.hostId, a.id);
+    a.send({ t: "host", target: b.id });
+    await a.until("轉讓", () => a.state.hostId === b.id);
+    a.send({ t: "settings", settings: { rounds: 1 } });
+    b.send({ t: "settings", settings: { seconds: 45 } });
+    await a.until("新房主的設定", () => a.state.settings.seconds === 45);
+    assert.notEqual(a.state.settings.rounds, 1);
+  } finally { a.ws.terminate(); b.ws.terminate(); app.close(); }
+});
+
 test("拒絕不合法的噴濺位置", () => {
   const ok = { anchor: "", x: 0, y: 1, seed: 1 };
   assert.ok(cleanSplat(ok));

@@ -59,6 +59,7 @@ export type ClientMsg =
   | { t: "start"; topics?: CustomTopics } | { t: "next" } | { t: "retry" } | { t: "lobby" } | { t: "leave" }
   | { t: "stroke"; stroke: Stroke } | { t: "undo" } | { t: "clear" }
   | { t: "done"; done: boolean }
+  | { t: "host"; target: string } // 房主轉讓
   | { t: "vote"; target: string };
 
 export interface PeekCell { playerId: string; from: number; strokes: Stroke[] }

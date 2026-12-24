@@ -163,6 +163,10 @@ export class Room {
         p.done = m.done === true;
         this.sync();
         return this.checkAllDone();
+      case "host":
+        if (!isHost || this.phase !== "lobby" || !this.online.some((x) => x.id === m.target)) return;
+        this.hostId = m.target;
+        return this.sync();
       case "vote":
         // 合作模式選 MVP；沒有 AI 評審時，兩種玩法都靠投票
         if ((this.settings.mode !== "coop" && this.settings.ai) || (this.phase !== "judging" && this.phase !== "result")) return;

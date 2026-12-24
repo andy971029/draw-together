@@ -115,6 +115,12 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .message { color: var(--cut); font-weight: 700; }
 .message:empty { display: none; }
 .note { font-size: 14px; color: var(--muted); }
+.host-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.host-note .tool { color: var(--ink); }
+.transfer { width: min(400px, calc(100vw - 24px)); }
+.heirs { display: grid; gap: 8px; overflow-y: auto; }
+.heirs button { width: 100%; min-height: 48px; padding: 8px 12px; display: flex; align-items: center; gap: 8px; border: 2px solid var(--line); border-radius: 4px; background: #fff; text-align: left; }
+.heirs b { min-width: 0; overflow-wrap: anywhere; }
 .topic-panel { overflow-y: auto; min-height: 0; display: grid; gap: 8px; align-content: start; }
 .topic-panel h3 { margin: 0; font-size: 16px; }
 .topics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -220,6 +226,7 @@ button.tab.tall { padding: 8px 1px 0; }
 /* 有滑鼠才用 hover，免得手機點過之後顏色卡住 */
 @media (hover: hover) {
   button.opt:hover:not(.on), button.mode:hover:not(.on) { border-color: color-mix(in srgb, var(--c) 40%, transparent); }
+  .heirs button:hover { border-color: var(--ink); background: #ffe99c; }
   .btn:hover:not(:disabled) { background: #edf3f0; }
   .btn.primary:hover:not(:disabled) { background: #ffc814; }
   .heart:not(:disabled):hover svg { stroke: #e3263f; }
@@ -240,7 +247,7 @@ button.tab.tall { padding: 8px 1px 0; }
   .code { font-size: 40px; }
   .code-row .btn { padding: 8px 14px; }
   .seats { grid-template-columns: 1fr 1fr; gap: 6px; }
-  .seats li { min-width: 0; gap: 6px; padding: 6px 8px; min-height: 44px; }
+  .seats li { min-width: 0; gap: 4px; padding: 6px 7px; min-height: 44px; }
   .seats b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .seats .you { font-size: 12px; }
   .modes { grid-template-columns: 1fr; gap: 8px; }
