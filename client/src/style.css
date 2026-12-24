@@ -329,5 +329,3 @@ button.tab.tall { padding: 8px 1px 0; }
   .board { width: min(100%, calc((100dvh - 120px) * 1.5)); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
-/* 很窄的手機：名牌只留名字，不然名字會被「的畫」擠掉 */
-@media (max-width: 360px) { .tab b + span:not(.fold) { display: none; } }

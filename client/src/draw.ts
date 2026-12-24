@@ -219,14 +219,14 @@ export class DrawPad {
       if (corner) { style[corner] = `${pad[corner]}px`; style["max-width"] = `${(v.w * k) / 2 - 4}px`; }
       else if (flat) { style.left = `${pad.left + (area.x - v.x + area.w / 2) * k}px`; style["max-width"] = `${area.w * k - 4}px`; }
       else { style.top = `${pad.top + (area.y - v.y + area.h / 2) * k}px`; style["max-height"] = `${area.h * k - 4}px`; }
-      const look = `tab ${corner ? "corner" : flat ? "flat" : "tall"}`, text = [h("b", {}, cell.name), h("span", {}, "的畫")];
-      if (!this.foldable) return h("div", { class: look, style }, ...text);
+      const look = `tab ${corner ? "corner" : flat ? "flat" : "tall"}`, name = h("b", {}, cell.name);
+      if (!this.foldable) return h("div", { class: look, style }, name);
       const folded = this.folded(cell);
       return h("button", { class: look, style, title: folded ? "展開" : "摺疊", "aria-expanded": String(!folded), "data-tab": cell.playerId, onclick: () => {
         if (this.locked || this.current) return;
         this.toggle(cell);
         this.frame.querySelector<HTMLElement>(`[data-tab="${cell.playerId}"]`)?.focus({ preventScroll: true });
-      } }, ...text, foldIcon(folded));
+      } }, name, foldIcon(folded));
     }));
     this.canvas.style.width = `${this.view.w * k}px`;
     this.canvas.style.height = `${this.view.h * k}px`;
