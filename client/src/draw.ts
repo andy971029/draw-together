@@ -5,6 +5,8 @@ const COLORS: [string, string][] = [
   ["#1b1b1f", "黑"], ["#8a8d91", "灰"], ["#d7263d", "紅"], ["#f58a1f", "橘"], ["#ffd23f", "黃"], ["#3aa655", "綠"],
   ["#1fb5c9", "青"], ["#2463c9", "藍"], ["#8447b8", "紫"], ["#f49ac1", "粉紅"], ["#8a5a33", "咖啡"], ["#f6cfa8", "膚"],
 ];
+/** 畫布外側留給鄰居名牌的寬度（px） */
+const TAB = 28;
 const SIZES = [4, 10, 24, 60];
 const WHITE = "#ffffff";
 
@@ -16,11 +18,15 @@ function overlap(a: Rect, b: Rect): Rect | null {
   return w > 0.5 && ht > 0.5 ? { x, y, w, h: ht } : null;
 }
 
+type Side = "top" | "right" | "bottom" | "left";
+interface Tab { cell: Cell; area: Rect; side: Side; corner?: "left" | "right" }
+
 /** 作畫區：自己那一格、鄰居露出的邊，以及工具列 */
 export class DrawPad {
   readonly stage = h("div", { class: "stage" });
   readonly tools = h("div", { class: "tools" });
   private canvas = h("canvas", { "aria-label": "你的畫布" });
+  private frame = h("div", { class: "frame" }, this.canvas);
   private ctx = this.canvas.getContext("2d")!;
   private cell: Rect;
   private view: Rect;
@@ -50,7 +56,7 @@ export class DrawPad {
     this.whole = !this.canZoom();
     this.updateView();
     this.send = send;
-    this.stage.append(this.canvas);
+    this.stage.append(this.frame);
     this.observer.observe(this.stage);
     this.canvas.addEventListener("pointerdown", this.down);
     this.canvas.addEventListener("pointermove", this.move);
@@ -152,7 +158,23 @@ export class DrawPad {
   private fit() {
     const { clientWidth: w, clientHeight: ht } = this.stage;
     if (!w || !ht) return;
-    const k = Math.min(w / this.view.w, ht / this.view.h), dpr = window.devicePixelRatio || 1;
+    const v = this.view, dpr = window.devicePixelRatio || 1;
+    // 名牌放在畫布外面才不會擋到畫。左右鄰居的名牌可以放旁邊（直排）或上下緣的角落（橫排），選畫布能比較大的那種
+    const plans = [true, false].map((beside) => {
+      const tabs = this.tabs(beside), room = (side: Side) => (tabs.some((t) => t.side === side) ? TAB : 0);
+      const pad = { top: room("top"), right: room("right"), bottom: room("bottom"), left: room("left") };
+      return { tabs, pad, k: Math.min((w - pad.left - pad.right) / v.w, (ht - pad.top - pad.bottom) / v.h) };
+    });
+    const { tabs, pad, k } = plans[1].k > plans[0].k + 0.001 ? plans[1] : plans[0];
+    this.frame.style.padding = `${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px`;
+    this.frame.replaceChildren(this.canvas, ...tabs.map(({ cell, side, area, corner }) => {
+      const flat = side === "top" || side === "bottom";
+      const style: Record<string, string> = { "--c": cell.color, [side]: "0" };
+      if (corner) { style[corner] = `${pad[corner]}px`; style["max-width"] = `${(v.w * k) / 2 - 4}px`; }
+      else if (flat) { style.left = `${pad.left + (area.x - v.x + area.w / 2) * k}px`; style["max-width"] = `${area.w * k - 4}px`; }
+      else { style.top = `${pad.top + (area.y - v.y + area.h / 2) * k}px`; style["max-height"] = `${area.h * k - 4}px`; }
+      return h("div", { class: `tab ${corner ? "corner" : flat ? "flat" : "tall"}`, style }, h("b", {}, cell.name), h("span", {}, "的畫"));
+    }));
     this.canvas.style.width = `${this.view.w * k}px`;
     this.canvas.style.height = `${this.view.h * k}px`;
     this.canvas.width = Math.round(this.view.w * k * dpr);
@@ -191,7 +213,6 @@ export class DrawPad {
       ctx.strokeRect(c.x, c.y, c.w, c.h);
       ctx.setLineDash([]);
     }
-    for (const n of this.neighbors) this.label(n, k);
   }
 
   /** 還沒動筆時的提示，只畫在畫面上，不會進到作品裡 */
@@ -204,30 +225,18 @@ export class DrawPad {
     ctx.fillText("在這裡畫", c.x + c.w / 2, c.y + c.h / 2);
   }
 
-  /** 在鄰居的區域標上名字；左右兩側的窄條用直排 */
-  private label(n: Cell, k: number) {
-    const { ctx } = this, o = overlap(n.rect, this.view)!;
-    if (o.w <= PEEK && o.h <= PEEK) return; // 斜對角只露出一小塊，不標
-    const px = (window.devicePixelRatio || 1) / k;
-    const size = Math.min(15 * px, Math.min(o.w, o.h) * 0.55), pad = size * 0.4, gap = 6 * px;
-    const chars = [...n.name], name = chars.length > 7 ? `${chars.slice(0, 6).join("")}…` : n.name;
-    const text = `${name}的畫`, vertical = o.w <= PEEK, stack = [...text];
-    ctx.font = `700 ${size}px ${FONT}`;
-    ctx.textBaseline = "middle";
-    ctx.textAlign = "center";
-    const w = vertical ? size + pad * 1.2 : ctx.measureText(text).width + pad * 2;
-    const ht = vertical ? stack.length * size * 1.1 + pad * 2 : size + pad * 1.2;
-    const x = vertical ? o.x + (o.w - w) / 2 : o.x + gap, y = vertical ? o.y + gap : o.h <= PEEK ? o.y + (o.h - ht) / 2 : o.y + gap;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, ht, 3 * px);
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    ctx.strokeStyle = n.color;
-    ctx.lineWidth = 2 * px;
-    ctx.stroke();
-    ctx.fillStyle = "#1c2b27";
-    if (vertical) stack.forEach((ch, i) => ctx.fillText(ch, x + w / 2, y + pad + (i + 0.5) * size * 1.1));
-    else ctx.fillText(text, x + w / 2, y + ht / 2);
+  /** 每個鄰居的名牌要放在畫布的哪一側 */
+  private tabs(beside: boolean): Tab[] {
+    const v = this.view, found = this.neighbors.map((cell) => ({ cell, area: overlap(cell.rect, v)! }))
+      .filter(({ area }) => area.w > PEEK || area.h > PEEK); // 斜對角只露出一小塊，不標
+    const strip = (area: Rect) => area.w <= PEEK;
+    const edge = (area: Rect): Side => (area.y <= v.y + 0.5 ? "top" : "bottom");
+    const free: Side = found.some(({ area }) => !strip(area) && edge(area) === "top") ? "bottom" : "top";
+    return found.map(({ cell, area }) => {
+      if (!strip(area)) return { cell, area, side: edge(area) };
+      const at = area.x <= v.x + 0.5 ? "left" : "right";
+      return beside ? { cell, area, side: at } : { cell, area, side: free, corner: at };
+    });
   }
 
   private renderTools() {

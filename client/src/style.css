@@ -127,7 +127,13 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .clock.hurry { color: var(--sun); }
 .screen-drawing { height: 100dvh; gap: 10px !important; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
 .stage { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; overflow: hidden; }
-.stage canvas { touch-action: none; cursor: crosshair; background: #fff; }
+.frame { position: relative; }
+.tab { position: absolute; display: flex; padding: 1px 8px; border: 2px solid var(--c); border-radius: 4px; background: #fff; font-size: 13px; line-height: 18px; white-space: nowrap; pointer-events: none; }
+.tab b { overflow: hidden; text-overflow: ellipsis; }
+.tab span { flex: none; }
+.tab.flat { transform: translateX(-50%); }
+.tab.tall { padding: 8px 1px; writing-mode: vertical-rl; text-orientation: upright; transform: translateY(-50%); }
+.stage canvas { display: block; touch-action: none; cursor: crosshair; background: #fff; }
 .stage.locked { opacity: .6; pointer-events: none; }
 .dock { width: 100%; max-width: 1200px; background: var(--paper); border-radius: 4px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 10px 20px; justify-content: space-between; align-items: center; }
 .tools, .dock-side, .swatches, .sizes, .actions, .people { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
