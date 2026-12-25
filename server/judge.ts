@@ -2,9 +2,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { createCanvas } from "@napi-rs/canvas";
 import { z } from "zod";
-import { BOARD, drawCell, type Cell, type Ctx, type Judgement, type Mode, type Peek, type Rect, type ScoreItem, type Stroke } from "../shared/game.ts";
+import { BOARD, drawCell, type Category, type Cell, type Ctx, type Judgement, type Mode, type Peek, type Rect, type ScoreItem, type Stroke } from "../shared/game.ts";
 
-export interface JudgeInput { mode: Mode; peek: Peek; topic: string; cells: Cell[]; strokes: Map<string, Stroke[]> }
+export interface JudgeInput { mode: Mode; peek: Peek; topic: string; category: Category; cells: Cell[]; strokes: Map<string, Stroke[]> }
 export type Judge = (input: JudgeInput) => Promise<Judgement>;
 
 /** 可以直接顯示給玩家看的錯誤 */
@@ -76,7 +76,8 @@ export function aiJudge(opts: { model: string; maxPerDay: number }): Judge {
     type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") },
   });
 
-  return async ({ mode, peek, topic, cells, strokes }) => {
+  return async ({ mode, peek, topic: name, category, cells, strokes }) => {
+    const topic = category === "anime" ? `${name}（卡通動漫角色）` : category === "brand" ? `${name}（品牌，畫商標或代表商品都可以）` : name;
     const drawn = cells.filter((c) => strokes.get(c.playerId)?.length);
     if (mode === "coop") {
       if (!drawn.length) return { demo: false, items: [blank(mode, null)] };

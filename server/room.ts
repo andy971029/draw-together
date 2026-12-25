@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  BOARD, MAX_CUSTOM_TOPICS, MAX_PLAYERS, SPLAT_INTERVAL_MS, MAX_FILL_POINTS, MAX_STROKE_POINTS, MIN_PLAYERS, ROUNDS, SECONDS, TOPIC_LENGTH, layout, viewRect, visibleParts,
-  type Cell, type ClientMsg, type CustomTopics, type Device, type Difficulty, type Judgement, type Phase, type RoomState, type ServerMsg, type Settings, type Splat, type Stroke,
+  BOARD, CATEGORIES, MAX_CUSTOM_TOPICS, MAX_PLAYERS, SPLAT_INTERVAL_MS, MAX_FILL_POINTS, MAX_STROKE_POINTS, MIN_PLAYERS, ROUNDS, SECONDS, TOPIC_LENGTH, layout, viewRect, visibleParts,
+  type Category, type Cell, type ClientMsg, type Device, type Judgement, type Phase, type RoomState, type ServerMsg, type Settings, type Splat, type Stroke,
 } from "../shared/game.ts";
 import { JudgeError, type Judge } from "./judge.ts";
 import { pickTopic } from "../shared/topics.ts";
@@ -25,12 +25,13 @@ export class Room {
   emptySince: number | null = null;
   private judge: Judge;
   private phase: Phase = "lobby";
-  private settings: Settings = { mode: "coop", difficulty: "easy", peek: "edge", ai: true, rounds: 3, seconds: 90 };
+  private settings: Settings = { mode: "coop", categories: [], peek: "edge", ai: true, rounds: 3, seconds: 90 };
   private hostId = "";
   private round = 0;
   private topic = "";
+  private category: Category = "custom";
   private usedTopics = new Set<string>();
-  private customTopics: CustomTopics = { easy: [], hard: [] };
+  private customTopics: string[] = [];
   private endsAt = 0;
   private timer: NodeJS.Timeout | undefined;
   private peekTimer: NodeJS.Timeout | undefined;
@@ -108,9 +109,17 @@ export class Room {
       case "settings": {
         if (!isHost || this.phase !== "lobby") return;
         const s = { ...this.settings, ...m.settings }; // 只送有變動的欄位，連點時才不會互相蓋掉
-        if (!["coop", "versus"].includes(s.mode) || !["easy", "hard"].includes(s.difficulty) ||
+        if (!["coop", "versus"].includes(s.mode) ||
           !["none", "edge", "all"].includes(s.peek) || typeof s.ai !== "boolean" || !ROUNDS.includes(s.rounds) || !SECONDS.includes(s.seconds)) return;
-        this.settings = { mode: s.mode, difficulty: s.difficulty, peek: s.peek, ai: s.ai, rounds: s.rounds, seconds: s.seconds };
+        this.settings = { mode: s.mode, categories: this.settings.categories, peek: s.peek, ai: s.ai, rounds: s.rounds, seconds: s.seconds };
+        return this.sync();
+      }
+      case "category": {
+        // 只送要切換的那一個，連點時才不會互相蓋掉
+        const c = m.category, now = this.settings.categories;
+        if (!isHost || this.phase !== "lobby" || (c !== null && !CATEGORIES.includes(c))) return;
+        const next = c === null ? [] : CATEGORIES.filter((x) => (x === c) !== now.includes(x));
+        this.settings = { ...this.settings, categories: next.length === CATEGORIES.length ? [] : next }; // 全選就是綜合
         return this.sync();
       }
       case "splat": {
@@ -126,7 +135,7 @@ export class Room {
         if (!isHost || this.phase !== "lobby") return;
         if (this.online.length < MIN_PLAYERS) return p.send?.({ t: "error", message: "至少要 2 個人才能開始。" });
         this.round = 0;
-        this.customTopics = { easy: cleanTopics(m.topics, "easy"), hard: cleanTopics(m.topics, "hard") };
+        this.customTopics = cleanTopics(m.topics);
         this.history = [];
         for (const x of this.players) { x.score = 0; x.mvp = 0; }
         return this.startRound();
@@ -201,7 +210,7 @@ export class Room {
   private startRound() {
     this.dropOffline();
     this.round++;
-    this.topic = pickTopic(this.settings.difficulty, this.usedTopics, this.customTopics[this.settings.difficulty]);
+    ({ topic: this.topic, category: this.category } = pickTopic(this.settings.categories, this.usedTopics, this.customTopics));
     this.judgement = null;
     this.judgeError = null;
     this.judgeTries = 0;
@@ -244,7 +253,7 @@ export class Room {
     this.judgeTries++;
     this.sync();
     try {
-      const j = await this.judge({ mode: this.settings.mode, peek: this.settings.peek, topic: this.topic, cells, strokes: this.strokes });
+      const j = await this.judge({ mode: this.settings.mode, peek: this.settings.peek, topic: this.topic, category: this.category, cells, strokes: this.strokes });
       if (this.phase !== "judging" || this.cells !== cells) return;
       this.judgement = j;
       for (const item of j.items) {
@@ -306,7 +315,7 @@ export class Room {
       state: {
         code: this.code, phase: this.phase, hostId: this.hostId, settings: this.settings,
         players: this.players.map((p) => ({ id: p.id, name: p.name, color: p.color, device: p.device, online: !!p.send, done: p.done, score: p.score, mvp: p.mvp })),
-        round: this.round, topic: this.topic, remainingMs: Math.max(0, this.endsAt - Date.now()),
+        round: this.round, topic: this.topic, category: this.category, remainingMs: Math.max(0, this.endsAt - Date.now()),
         cells: this.cells, judgement: this.judgement, judgeError: this.judgeError,
         canRetry: this.judgeTries < MAX_JUDGE_TRIES,
         votes: Object.fromEntries(this.votes), history: this.history,
@@ -337,8 +346,7 @@ export function cleanSplat(s: unknown): Splat | null {
   return { anchor, x, y, seed: seed! | 0 };
 }
 
-export function cleanTopics(topics: unknown, difficulty: Difficulty): string[] {
-  const list = (topics as Partial<CustomTopics> | undefined)?.[difficulty];
+export function cleanTopics(list: unknown): string[] {
   if (!Array.isArray(list)) return [];
   const clean = list.slice(0, MAX_CUSTOM_TOPICS).filter((t) => typeof t === "string")
     .map((t) => t.replace(/[\s「」]+/g, " ").trim().slice(0, TOPIC_LENGTH)).filter(Boolean);

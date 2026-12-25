@@ -1,6 +1,6 @@
 import {
-  BOARD, MAX_PLAYERS, PROTOCOL, SPLAT_INTERVAL_MS, MIN_PLAYERS, ROUNDS, SECONDS, drawCell, layout,
-  type ClientMsg, type Device, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
+  BOARD, CATEGORIES, MAX_PLAYERS, PROTOCOL, SPLAT_INTERVAL_MS, MIN_PLAYERS, ROUNDS, SECONDS, drawCell, layout,
+  type Category, type ClientMsg, type Device, type Mode, type RoomState, type ServerMsg, type Settings, type Stroke,
 } from "../../shared/game.ts";
 import "@fontsource-variable/noto-sans-tc";
 import { h, toast } from "./dom.ts";
@@ -8,7 +8,7 @@ import { DrawPad } from "./draw.ts";
 import { decor, demoStrip, nextColor } from "./home.ts";
 import { locate, showSplat } from "./splat.ts";
 import { keepTextSize } from "./textsize.ts";
-import { DIFFICULTY_NAMES, customTopics, openTopics } from "./topics.ts";
+import { CATEGORY_NAMES, categoryFace, customTopics, openTopics } from "./topics.ts";
 
 const app = document.getElementById("app")!;
 const MODES: Record<Mode, { name: string; desc: string }> = {
@@ -274,6 +274,11 @@ function lobbyView(): Node[] {
     const url = `${location.origin}${location.pathname}#${state!.code}`;
     try { await navigator.clipboard.writeText(url); toast("邀請連結已複製。"); } catch { toast(url); }
   };
+  const start = () => {
+    const mine = customTopics(), { categories } = state!.settings;
+    if (!mine.length && categories.length === 1 && categories[0] === "custom") return openTopics("custom", "只選了「自訂」，但還沒有題目，先加幾題吧。");
+    send({ t: "start", topics: mine });
+  };
   let before: Settings | null = null; // 上一次的設定，用來標出房主剛改了哪一項
   update = () => {
     const s = state!, host = isHost(), boss = s.players.find((p) => p.id === s.hostId), set = (p: Partial<Settings>) => send({ t: "settings", settings: p });
@@ -290,9 +295,20 @@ function lobbyView(): Node[] {
       return host ? h("button", { class: look, "aria-pressed": String(on), onclick: () => set({ [key]: value }) }, ...content)
         : h("div", { class: look, "aria-current": on ? "true" : undefined }, ...content);
     };
-    const choices = <K extends Exclude<keyof Settings, "mode">>(label: string, key: K, list: [Settings[K], string][], extra?: Node) =>
+    const choices = <K extends Exclude<keyof Settings, "mode" | "categories">>(label: string, key: K, list: [Settings[K], string][], extra?: Node) =>
       h("div", { class: "choice", role: "group", "aria-label": label, "data-anchor": `set-${key}` }, h("span", {}, label),
         ...list.map(([v, text]) => option(key, v, "opt", text)), extra);
+    // 類別可以複選。一個都沒選就是綜合，所以從綜合點任何一類，就會變成只出那一類
+    const category = (c: Category | "mix") => {
+      const has = (x: Settings) => (c === "mix" ? !x.categories.length : x.categories.includes(c)), on = has(s.settings);
+      const look = `cat${on ? " on" : ""}${on && before && !has(before) ? " fresh" : ""}`;
+      const pick = () => {
+        send({ t: "category", category: c === "mix" ? null : c });
+        if (c === "custom" && !on && !customTopics().length) openTopics("custom", "你還沒有自訂題目，先加幾題吧。");
+      };
+      return host ? h("button", { class: look, "aria-pressed": String(on), onclick: pick }, ...categoryFace(c))
+        : h("div", { class: look, "aria-current": on ? "true" : undefined }, ...categoryFace(c));
+    };
     settings.className = host ? "settings" : "settings watching";
     settings.style.setProperty("--c", boss?.color ?? "");
     settings.style.setProperty("--on-c", boss ? textOn(boss.color) : "");
@@ -302,8 +318,10 @@ function lobbyView(): Node[] {
         : h("h2", { class: "host-tab", "data-anchor": "set-title" }, h("span", {}, "房主"), h("b", {}, boss?.name ?? ""), h("span", {}, "設定中")),
       h("div", { class: "modes", role: "group", "aria-label": "玩法", "data-anchor": "set-mode" }, ...(Object.keys(MODES) as Mode[]).map((m) =>
         option("mode", m, "mode", miniLayout(m, n), h("b", {}, MODES[m].name), h("span", {}, MODES[m].desc)))),
-      choices("題目難度", "difficulty", [["easy", DIFFICULTY_NAMES.easy], ["hard", DIFFICULTY_NAMES.hard]],
-        h("button", { class: "bank", onclick: () => openTopics(state!.settings.difficulty) }, "題庫")),
+      h("div", { class: "topic-choice", role: "group", "aria-label": "題目類別", "data-anchor": "set-categories" },
+        h("div", {}, h("b", {}, "題目類別"), host && h("span", { class: "note" }, "可以選好幾種"),
+          h("button", { class: "bank", onclick: () => openTopics(state!.settings.categories[0] ?? "animal") }, "題庫")),
+        h("div", { class: "cats" }, category("mix"), ...CATEGORIES.map(category))),
       ...(s.settings.mode === "coop" ? [choices("查看鄰居", "peek", [["none", "看不到"], ["edge", "看邊邊"], ["all", "看全部"]])] : []),
       choices("回合", "rounds", ROUNDS.map((v) => [v, `${v} 回合`])),
       choices("作畫時間", "seconds", SECONDS.map((v) => [v, `${v} 秒`])),
@@ -312,7 +330,7 @@ function lobbyView(): Node[] {
     fillTransfer();
     const enough = s.players.length >= MIN_PLAYERS;
     fill(foot, `${host}|${enough}|${hostName()}`, () => [host
-      ? h("button", { class: "btn primary", disabled: !enough, onclick: () => send({ t: "start", topics: customTopics() }) }, enough ? "開始作畫" : "再等 1 個人就能開始")
+      ? h("button", { class: "btn primary", disabled: !enough, onclick: start }, enough ? "開始作畫" : "再等 1 個人就能開始")
       : wave(`等 ${hostName()} 按下開始...`)]);
   };
   return [
@@ -342,7 +360,7 @@ function drawView(): Node[] {
   };
   requestAnimationFrame(tick);
   const head = h("header", { class: "topic" },
-    h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic)));
+    h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合・${CATEGORY_NAMES[s.category]}`), h("h1", {}, s.topic)));
   if (!cell) return [(head.append(clock), head), h("section", { class: "sheet wait", "data-anchor": "wait" }, h("p", {}, "這回合已經開始，下一回合就會有你的一塊。")), people];
   pad = new DrawPad(cell, s.cells, s.settings, send);
   if (s.settings.mode === "coop") head.append(h("div", { class: "where" },
@@ -446,7 +464,7 @@ function resultView(): Node[] {
       ] : [wave(`等 ${hostName()} 繼續...`)])]);
   };
   return [
-    h("header", { class: "topic" }, h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合`), h("h1", {}, s.topic))),
+    h("header", { class: "topic" }, h("div", {}, h("span", {}, `第 ${s.round} / ${s.settings.rounds} 回合・${CATEGORY_NAMES[s.category]}`), h("h1", {}, s.topic))),
     h("div", { class: "result-grid" },
       h("div", {}, h("div", { class: `board ${s.settings.mode}` }, ...pieces),
         voting && h("p", { class: "hint" }, coop ? "把愛心給你最喜歡的一塊，選出本回合 MVP。" : "把愛心給你最喜歡的一張。")),

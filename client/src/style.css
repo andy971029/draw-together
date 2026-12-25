@@ -101,6 +101,22 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .mini i.mine { background: var(--sun); }
 .choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .choice > span { width: 5em; font-weight: 700; }
+/* 題目類別 */
+.topic-choice { display: grid; gap: 8px; }
+.topic-choice > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.topic-choice .bank { margin-left: auto; }
+.cats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.cat { white-space: nowrap; min-height: 68px; padding: 5px 0 3px; display: grid; justify-items: center; align-content: center; gap: 1px; border: 3px solid transparent; border-radius: 18px 24px 16px 26px / 24px 16px 26px 18px; background: none; line-height: 1.3; }
+.art { display: grid; }
+.art svg { width: 32px; height: 32px; fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.art .fill, .art .tire, .art .hole { fill: #fff; }
+.art .dot { fill: var(--ink); stroke: none; }
+.cat.on, .cat[aria-selected=true] { font-weight: 700; }
+.cat.on .fill, .cat[aria-selected=true] .fill { fill: var(--sun); }
+.cat[aria-selected=true] { border-color: var(--ink); }
+.watching .cat:not(.on) { color: var(--muted); }
+.watching .cat:not(.on) .art { opacity: .6; }
+
 /* 選項：選中的像用筆圈起來，顏色是房主的代表色 */
 .opt { min-height: 44px; padding: 5px 14px; border: 3px solid transparent; border-radius: 48% 52% 55% 45% / 60% 48% 52% 40%; background: none; display: grid; place-items: center; }
 .settings .on { border-color: var(--c); }
@@ -127,10 +143,8 @@ input { width: 100%; min-height: 48px; padding: 8px 12px; border: 2px solid var(
 .topic-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
 .topic-dialog::backdrop { background: rgba(10,30,25,.6); }
 .topic-dialog header { display: flex; justify-content: space-between; align-items: center; }
-.tabs { display: flex; border-bottom: 2px solid var(--ink); }
-.tabs button { flex: 1; min-height: 48px; border: 2px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; background: none; color: var(--muted); font-weight: 700; }
-.tabs [aria-selected=true] { border-color: var(--ink); background: var(--sun); color: var(--ink); }
-.add-topic { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.add-topic[hidden] { display: none; }
+.add-topic:not([hidden]) { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .message { color: var(--cut); font-weight: 700; }
 .message:empty { display: none; }
 .note { font-size: 14px; color: var(--muted); }
@@ -295,7 +309,7 @@ button.tab.tall { padding: 8px 1px 0; }
   .choice { gap: 6px; }
   .choice > span { width: 100%; }
   .opt { padding: 4px 11px; }
-  .bank { margin-left: 4px; }
+  .cats { gap: 4px 2px; }
   /* 主要按鈕固定在底部，不用捲到最下面才按得到 */
   .lobby .foot { position: sticky; bottom: 0; margin: 0 -18px -18px; padding: 12px 18px max(12px, env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); }
   .lobby .foot .btn { width: 100%; }
@@ -356,4 +370,4 @@ button.tab.tall { padding: 8px 1px 0; }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 /* 很窄的手機：粗細與工具要擠在同一排 */
 @media (max-width: 389px) { .sizes { gap: 0; } .size { width: 31px; } .tool[data-tool=undo] { margin-left: 0; } }
-@media (max-width: 360px) { .tab { padding: 1px 4px; font-size: 14px; } .tab .fold { margin-left: 4px; } }
+@media (max-width: 360px) { .settings .cats { grid-template-columns: repeat(4, minmax(0, 1fr)); } .topic-dialog .cat { font-size: 15px; } .tab { padding: 1px 4px; font-size: 14px; } .tab .fold { margin-left: 4px; } }

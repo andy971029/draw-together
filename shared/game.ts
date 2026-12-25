@@ -1,11 +1,11 @@
 // 前後端共用：畫板尺寸、切割方式、訊息格式。
 
 /** 前後端分開部署；訊息格式不相容時加 1，舊網頁會被要求重新整理 */
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 
 export const BOARD = { w: 1200, h: 800 };
 export const PEEK = 48; // 「看邊邊」時，看得到鄰居邊界的寬度
-export const MAX_CUSTOM_TOPICS = 100; // 每個難度
+export const MAX_CUSTOM_TOPICS = 200;
 export const TOPIC_LENGTH = 20;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;
@@ -15,9 +15,10 @@ export const ROUNDS = [1, 3, 5, 8];
 export const SECONDS = [45, 60, 90, 120];
 
 export type Mode = "coop" | "versus";
-export type Difficulty = "easy" | "hard";
+export const CATEGORIES = ["animal", "food", "object", "vehicle", "nature", "job", "sport", "place", "anime", "brand", "custom"] as const;
+export type Category = (typeof CATEGORIES)[number];
+export type Builtin = Exclude<Category, "custom">;
 export type Peek = "none" | "edge" | "all"; // 合作模式中能看到鄰居多少畫布
-export type CustomTopics = Record<Difficulty, string[]>;
 export type Device = "mobile" | "desktop";
 export type Phase = "lobby" | "drawing" | "judging" | "result" | "final";
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -26,7 +27,7 @@ export interface Rect { x: number; y: number; w: number; h: number }
  * 有 loops 的是顏料桶填的色塊：pts 依序是好幾圈輪廓，loops 是每一圈在 pts 裡結束的位置，size 是往外多蓋的寬度。
  */
 export interface Stroke { color: string; size: number; pts: number[]; loops?: number[] }
-export interface Settings { mode: Mode; difficulty: Difficulty; peek: Peek; ai: boolean; rounds: number; seconds: number }
+export interface Settings { mode: Mode; categories: Category[] /* 空的代表綜合 */; peek: Peek; ai: boolean; rounds: number; seconds: number }
 export interface Cell { playerId: string; name: string; color: string; device: Device; rect: Rect }
 
 export interface ScoreItem {
@@ -44,7 +45,7 @@ export interface PlayerView {
 export interface RoomState {
   code: string; phase: Phase; hostId: string; settings: Settings;
   players: PlayerView[];
-  round: number; topic: string; remainingMs: number;
+  round: number; topic: string; category: Category; remainingMs: number;
   cells: Cell[];
   judgement: Judgement | null; judgeError: string | null; canRetry: boolean;
   votes: Record<string, string>; // 投票者 -> 被投的人
@@ -59,8 +60,9 @@ export type ClientMsg =
   | { t: "create"; name: string; device?: Device }
   | { t: "join"; code: string; name: string; device?: Device; token?: string }
   | { t: "splat"; splat: Splat }
-  | { t: "settings"; settings: Partial<Settings> }
-  | { t: "start"; topics?: CustomTopics } | { t: "next" } | { t: "retry" } | { t: "lobby" } | { t: "leave" }
+  | { t: "settings"; settings: Partial<Omit<Settings, "categories">> }
+  | { t: "category"; category: Category | null } // 切換一個類別；null 代表綜合
+  | { t: "start"; topics?: string[] } | { t: "next" } | { t: "retry" } | { t: "lobby" } | { t: "leave" }
   | { t: "stroke"; stroke: Stroke } | { t: "undo" } | { t: "clear" }
   | { t: "done"; done: boolean }
   | { t: "host"; target: string } // 房主轉讓

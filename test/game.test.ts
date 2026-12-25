@@ -86,11 +86,15 @@ test("總分由程式加權，超出範圍的分數會被夾住", () => {
 });
 
 test("題庫沒有重複，整輪出完前不會出到同一題", () => {
-  const all = [...TOPICS.easy, ...TOPICS.hard];
+  const all = Object.values(TOPICS).flat();
+  assert.equal(Object.keys(TOPICS).length, 10);
+  assert.ok(Object.values(TOPICS).every((x) => x.length >= 36));
   assert.equal(new Set(all).size, all.length);
   const used = new Set<string>();
-  assert.equal(new Set(TOPICS.easy.map(() => pickTopic("easy", used))).size, TOPICS.easy.length);
-  assert.ok(TOPICS.easy.includes(pickTopic("easy", used)));
+  const two = [...TOPICS.animal, ...TOPICS.food], got = two.map(() => pickTopic(["animal", "food"], used));
+  assert.deepEqual(new Set(got.map((x) => x.topic)), new Set(two));
+  assert.ok(got.every((x) => (TOPICS as Record<string, string[]>)[x.category].includes(x.topic)));
+  assert.ok(two.includes(pickTopic(["animal", "food"], used).topic));
 });
 
 class Client {
@@ -111,7 +115,7 @@ class Client {
   }
 }
 
-async function setup(judge: Judge, mode: Mode, n: number, extra: Partial<Settings> = {}, topics?: { easy: string[]; hard: string[] }) {
+async function setup(judge: Judge, mode: Mode, n: number, extra: Partial<Settings> = {}, topics?: string[]) {
   const app = createApp(judge).listen(0);
   await once(app, "listening");
   const port = (app.address() as AddressInfo).port;
@@ -123,13 +127,16 @@ async function setup(judge: Judge, mode: Mode, n: number, extra: Partial<Setting
     await c.until("加入", () => !!c.state);
     all.push(c);
   }
-  all[0].send({ t: "settings", settings: { mode, difficulty: "hard" } });
+  all[0].send({ t: "settings", settings: { mode } });
+  // 連點三次都要生效：選動物、選品牌、取消動物
+  for (const category of ["animal", "brand", "animal"] as const) all[0].send({ t: "category", category });
+  if (topics) for (const category of ["brand", "custom"] as const) all[0].send({ t: "category", category });
   all[0].send({ t: "settings", settings: { rounds: 1, seconds: 45 } }); // 不等回應就連續送，兩次都要生效
   all[0].send({ t: "settings", settings: extra });
   all[0].send({ t: "start", topics });
   for (const c of all) await c.until("開始", () => c.state.phase === "drawing");
-  assert.deepEqual(all[0].state.settings, { mode, difficulty: "hard", peek: "edge", ai: true, rounds: 1, seconds: 45, ...extra });
-  assert.ok([...TOPICS.hard, ...(topics?.hard ?? [])].includes(all[0].state.topic));
+  assert.deepEqual(all[0].state.settings, { mode, categories: [topics ? "custom" : "brand"], peek: "edge", ai: true, rounds: 1, seconds: 45, ...extra });
+  assert.ok((topics ?? TOPICS.brand).includes(all[0].state.topic));
   const close = () => { for (const c of all) c.ws.terminate(); app.close(); };
   return { port, all, close };
 }
@@ -244,11 +251,13 @@ test("只接受允許的來源，舊版網頁會被要求重新整理", async ()
 });
 
 test("自訂題目會混進題庫，並清掉不合法的內容", () => {
-  assert.deepEqual(cleanTopics({ easy: [" 水母 ", "水母", 5, "", "「引號」\n換行", "長".repeat(50)] }, "easy"), ["水母", "引號 換行", "長".repeat(20)]);
-  assert.deepEqual(cleanTopics(undefined, "easy"), []);
-  const seen = new Set<string>();
-  for (let i = 0; i <= TOPICS.easy.length; i++) pickTopic("easy", seen, ["水母"]);
-  assert.ok(seen.has("水母"));
+  assert.deepEqual(cleanTopics([" 水母 ", "水母", 5, "", "「引號」\n換行", "長".repeat(50)]), ["水母", "引號 換行", "長".repeat(20)]);
+  assert.deepEqual(cleanTopics({ easy: ["舊格式"] }), []);
+  assert.deepEqual(pickTopic(["custom"], new Set(), ["尾牙"]), { topic: "尾牙", category: "custom" });
+  assert.notEqual(pickTopic(["custom"], new Set()).category, "custom"); // 沒有自訂題目時改出綜合
+  const seen = new Set<string>(), total = Object.values(TOPICS).flat().length;
+  for (let i = 0; i <= total; i++) pickTopic([], seen, ["尾牙"]);
+  assert.equal(seen.size, total + 1); // 綜合包含自訂
 });
 
 /** 依照網頁端的規則，把收到的 peek 套用成鄰居目前的筆畫 */
@@ -294,7 +303,7 @@ test("看不到鄰居：完全不傳送別人的筆畫", async () => {
 });
 
 test("關閉 AI 評審：不呼叫評審，對戰模式改用投票", async () => {
-  const { all, close } = await setup(async () => assert.fail("不該呼叫評審"), "versus", 2, { ai: false }, { easy: [], hard: ["公司尾牙"] });
+  const { all, close } = await setup(async () => assert.fail("不該呼叫評審"), "versus", 2, { ai: false }, ["公司尾牙"]);
   try {
     const [a, b] = all;
     finish(all);
