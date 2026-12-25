@@ -179,6 +179,10 @@ button.tab.tall { padding: 8px 1px 0; }
 .size::before { content: ""; width: var(--d); height: var(--d); border-radius: 50%; background: var(--ink); }
 .size[aria-pressed=true], .tool[aria-pressed=true] { border-color: var(--ink); background: var(--sun); }
 .tool { min-height: 40px; padding: 4px 12px; border: 2px solid var(--line); border-radius: 4px; background: #fff; }
+.tool.icon { width: 44px; height: 42px; padding: 0; display: grid; place-items: center; }
+.tool.icon svg { width: 27px; height: 27px; fill: none; stroke: var(--ink); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.tool.icon .fill { fill: var(--c); }
+.tool[data-tool=undo] { margin-left: 8px; }
 .people { gap: 4px 12px; font-size: 14px; }
 .people li { display: flex; align-items: center; gap: 5px; }
 .people .off { opacity: .45; }
@@ -313,6 +317,9 @@ button.tab.tall { padding: 8px 1px 0; }
   .size { width: 34px; height: 40px; }
   .actions { gap: 4px; }
   .tool { padding: 4px 8px; }
+  .kinds { gap: 3px; }
+  .tool.icon { width: 36px; }
+  .tool[data-tool=undo] { margin-left: 6px; }
   .dock-side { width: 100%; flex-wrap: nowrap; gap: 10px; }
   .people { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; touch-action: pan-x; }
   .dock .btn { flex: none; min-height: 44px; padding: 4px 16px; }
@@ -333,7 +340,9 @@ button.tab.tall { padding: 8px 1px 0; }
   .swatch { width: 27px; height: 27px; }
   .sizes { justify-content: space-between; flex-wrap: nowrap; gap: 2px; }
   .size { width: 38px; height: 36px; }
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .actions { display: grid; gap: 4px; }
+  .kinds { grid-template-columns: repeat(5, 1fr); }
+  .tool.icon { width: auto; height: 40px; margin: 0; }
   .tool { padding: 2px 6px; min-height: 38px; }
   .dock-side { margin-top: auto; }
   .dock-side .people { display: none; }
@@ -344,4 +353,5 @@ button.tab.tall { padding: 8px 1px 0; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 /* 很窄的手機：粗細與工具要擠在同一排 */
-@media (max-width: 360px) { .tab { padding: 1px 4px; font-size: 14px; } .tab .fold { margin-left: 4px; } .kinds .tool { padding: 4px 6px; } .sizes { gap: 0; } .size { width: 31px; } }
+@media (max-width: 389px) { .sizes { gap: 0; } .size { width: 31px; } .tool[data-tool=undo] { margin-left: 0; } }
+@media (max-width: 360px) { .tab { padding: 1px 4px; font-size: 14px; } .tab .fold { margin-left: 4px; } }

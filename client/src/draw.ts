@@ -13,6 +13,20 @@ const WHITE = "#ffffff";
 
 const FONT = '"Noto Sans TC", "Microsoft JhengHei UI", "PingFang TC", sans-serif';
 
+const ICONS = {
+  brush: '<path d="M10.2 12.8 19 3.2a1.4 1.4 0 0 1 2 2l-9.4 9"/><path class="fill" d="M11.8 14.3c1 2.7-1 6.2-4.6 6.2-2 0-3.6-.6-4.7-1.7 1.8-.3 2-1.4 2.4-3 .5-2.3 4.7-4 6.9-1.5z"/>',
+  bucket: '<path d="M10.5 3.5 19 12l-7.2 7.2a1.6 1.6 0 0 1-2.3 0L3.3 13a1.6 1.6 0 0 1 0-2.3zM7.5 1.5l5 5"/><path class="fill" d="M3 12h16l-7.2 7.2a1.6 1.6 0 0 1-2.3 0z"/><path class="fill" d="M21 15.2c1.2 1.8 1.8 2.9 1.8 3.9a1.8 1.8 0 0 1-3.6 0c0-1 .6-2.1 1.8-3.9z"/>',
+  eraser: '<path d="M14.2 3.6 20.9 10.3a1.5 1.5 0 0 1 0 2.1L13.3 20H8.2l-4.6-4.6a1.5 1.5 0 0 1 0-2.1l8.5-9.7a1.5 1.5 0 0 1 2.1 0zM8 8.3l8.4 8.4M5 20.5h16"/>',
+  undo: '<path d="M8.5 4 3.5 9l5 5M4 9h10.5a5.5 5.5 0 0 1 0 11H8"/>',
+  clear: '<path d="M4 6.5h16M9 6.5V3.5h6v3M6 6.5l1 14h10l1-14M10 10.5v6M14 10.5v6"/>',
+};
+/** 只有圖示的工具按鈕，名稱留給提示文字與螢幕報讀 */
+function iconButton(icon: keyof typeof ICONS, name: string, attrs: Record<string, unknown>) {
+  const el = h("button", { class: "tool icon", title: name, "aria-label": name, "data-tool": icon, ...attrs });
+  el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>`;
+  return el;
+}
+
 /** 箭頭朝外是展開、朝內是摺疊 */
 function foldIcon(folded: boolean) {
   const el = h("i", { class: "fold", "aria-hidden": "true" });
@@ -304,9 +318,9 @@ export class DrawPad {
   }
 
   private renderTools() {
-    const kind = (tool: "bucket" | "eraser", name: string) => h("button", {
-      class: "tool", "aria-pressed": String(this.tool === tool), onclick: pick(() => { this.tool = this.tool === tool ? "brush" : tool; }),
-    }, name);
+    const kind = (tool: "brush" | "bucket" | "eraser", name: string) => iconButton(tool, name, {
+      style: { "--c": this.color }, "aria-pressed": String(this.tool === tool), onclick: pick(() => { this.tool = tool; }),
+    });
     this.canvas.classList.toggle("pour", this.tool === "bucket");
     const pick = (fn: () => void) => () => { fn(); this.renderTools(); };
     this.tools.replaceChildren(
@@ -321,14 +335,15 @@ export class DrawPad {
           class: "size", "aria-label": `粗細 ${i + 1}`, "aria-pressed": String(this.tool !== "bucket" && this.size === s),
           style: { "--d": `${[5, 10, 17, 26][i]}px` }, onclick: pick(() => { this.size = s; if (this.tool === "bucket") this.tool = "brush"; }),
         }))),
-      h("div", { class: "actions kinds", role: "group", "aria-label": "工具" }, kind("bucket", "顏料桶"), kind("eraser", "橡皮擦")),
-      h("div", { class: "actions" },
-        h("button", { class: "tool", onclick: () => this.undo() }, "復原"),
-        h("button", { class: "tool", onclick: () => this.clear() }, "全部清掉"),
-        this.foldable && h("button", { class: "tool", onclick: () => {
+      h("div", { class: "actions kinds", role: "group", "aria-label": "工具" },
+        kind("brush", "筆刷"), kind("bucket", "顏料桶"), kind("eraser", "橡皮擦"),
+        iconButton("undo", "復原上一步", { onclick: () => this.undo() }), iconButton("clear", "全部清掉", { onclick: () => this.clear() }),
+      ),
+      ...(this.foldable ? [h("div", { class: "actions" },
+        h("button", { class: "tool", onclick: () => {
           if (!this.current) this.show(viewRect("coop", this.expanded ? "edge" : "all", this.cell));
         } }, this.expanded ? "全部摺疊" : "全部展開"),
-      ),
+      )] : []),
     );
   }
 }
