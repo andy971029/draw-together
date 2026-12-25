@@ -276,6 +276,10 @@ test("看全部：增量更新在復原、清除、重新連線後都和實際�
     assert.equal(ys(again), "1,4,5");
     a.send({ t: "clear" }); a.send(dot(6));
     await again.until("清除", () => ys(again) === "6");
+    a.send({ t: "undo" }); a.send({ t: "undo" });
+    await again.until("復原到空白後，救回被清掉的", () => ys(again) === "1,4,5");
+    a.send({ t: "undo" }); a.send({ t: "undo" }); a.send({ t: "undo" }); a.send({ t: "undo" }); a.send(dot(7));
+    await again.until("只能救回一次", () => ys(again) === "7");
     again.ws.terminate();
   } finally { close(); }
 });

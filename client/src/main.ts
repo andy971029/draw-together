@@ -114,7 +114,7 @@ function receive(m: ServerMsg) {
       if (from && !pad) showSplat(app, m.splat, from.color);
       break;
     }
-    case "own": pad?.setOwn(m.strokes); break;
+    case "own": pad?.setOwn(m.strokes, m.cleared); break;
     case "peek": pad?.setPeek(m.cells); break;
     case "board": board = m.strokes; paintBoard(); break;
     case "error":

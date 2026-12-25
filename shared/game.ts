@@ -73,7 +73,7 @@ export type ServerMsg =
   | { t: "joined"; code: string; id: string; token: string }
   | { t: "error"; message: string; fatal?: boolean }
   | { t: "state"; state: RoomState }
-  | { t: "own"; strokes: Stroke[] }
+  | { t: "own"; strokes: Stroke[]; cleared?: Stroke[] }
   /** 每格從第 from 筆開始換成 strokes，前面的不變 */
   | { t: "peek"; cells: PeekCell[] }
   | { t: "board"; strokes: Record<string, Stroke[]> };

@@ -37,6 +37,7 @@ export class Room {
   private changedFrom = new Map<string, number>(); // 上次通知鄰居後，每格從第幾筆開始有變動
   private cells: Cell[] = [];
   private strokes = new Map<string, Stroke[]>();
+  private cleared = new Map<string, Stroke[]>(); // 最近一次「全部清掉」的內容，復原到空白時可以再救回來
   private judgement: Judgement | null = null;
   private judgeError: string | null = null;
   private judgeTries = 0;
@@ -67,7 +68,7 @@ export class Room {
     send({ t: "joined", code: this.code, id: p.id, token: p.token });
     this.sync();
     if (this.phase === "drawing" && this.cellOf(p.id)) {
-      send({ t: "own", strokes: this.strokes.get(p.id) ?? [] });
+      send({ t: "own", strokes: this.strokes.get(p.id) ?? [], cleared: this.cleared.get(p.id) });
       this.sendPeek(p);
     }
     if (this.phase === "judging" || this.phase === "result") send(this.boardMsg());
@@ -154,10 +155,20 @@ export class Room {
       }
       case "undo": {
         const mine = this.ownStrokes(p);
-        if (!mine?.pop()) return;
+        if (!mine) return;
+        if (!mine.pop()) {
+          mine.push(...(this.cleared.get(p.id) ?? []));
+          this.cleared.delete(p.id);
+          return this.queuePeek(p, 0);
+        }
         return this.queuePeek(p, mine.length);
       }
-      case "clear": this.ownStrokes(p)?.splice(0); return this.queuePeek(p, 0);
+      case "clear": {
+        const mine = this.ownStrokes(p);
+        if (!mine?.length) return;
+        this.cleared.set(p.id, mine.splice(0));
+        return this.queuePeek(p, 0);
+      }
       case "done":
         if (this.phase !== "drawing" || !this.cellOf(p.id)) return;
         p.done = m.done === true;
@@ -199,6 +210,7 @@ export class Room {
     const rects = layout(this.settings.mode, order.length);
     this.cells = order.map((p, i) => ({ playerId: p.id, name: p.name, color: p.color, device: p.device, rect: rects[i] }));
     this.strokes = new Map(order.map((p) => [p.id, []]));
+    this.cleared.clear();
     for (const p of this.players) p.done = false;
     this.changedFrom.clear();
     this.phase = "drawing";

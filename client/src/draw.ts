@@ -54,6 +54,7 @@ export class DrawPad {
   private view: Rect;
   private send: (m: ClientMsg) => void;
   private strokes: Stroke[] = [];
+  private cleared: Stroke[] = []; // 最近一次「全部清掉」的內容，和伺服器一致
   private neighbors: Cell[] = [];
   private mine: Cell;
   private cells: Cell[];
@@ -125,7 +126,7 @@ export class DrawPad {
     return this.neighbors.find(({ rect: r }) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) ?? null;
   }
 
-  setOwn(strokes: Stroke[]) { this.strokes = strokes; this.queue(); }
+  setOwn(strokes: Stroke[], cleared: Stroke[] = []) { this.strokes = strokes; this.cleared = cleared; this.queue(); }
   setPeek(cells: PeekCell[]) {
     for (const c of cells) this.peek.set(c.playerId, [...(this.peek.get(c.playerId) ?? []).slice(0, c.from), ...c.strokes]);
     this.queue();
@@ -206,13 +207,14 @@ export class DrawPad {
     this.queue();
   }
   private undo() {
-    if (this.locked || this.current || !this.strokes.length) return;
-    this.strokes.pop();
+    if (this.locked || this.current || !(this.strokes.length || this.cleared.length)) return;
+    if (!this.strokes.pop()) { this.strokes = this.cleared; this.cleared = []; }
     this.send({ t: "undo" });
     this.queue();
   }
   private clear() {
     if (this.locked || this.current || !this.strokes.length) return;
+    this.cleared = this.strokes;
     this.strokes = [];
     this.send({ t: "clear" });
     this.queue();
