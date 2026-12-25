@@ -7,6 +7,7 @@ import { h, toast } from "./dom.ts";
 import { DrawPad } from "./draw.ts";
 import { decor, demoStrip, nextColor } from "./home.ts";
 import { locate, showSplat } from "./splat.ts";
+import { keepTextSize } from "./textsize.ts";
 import { DIFFICULTY_NAMES, customTopics, openTopics } from "./topics.ts";
 
 const app = document.getElementById("app")!;
@@ -21,6 +22,7 @@ const DEVICE: Device = matchMedia("(pointer: coarse)").matches ? "mobile" : "des
 // Android 會連兩指縮放一起鎖住，所以只給 iOS
 if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
   document.querySelector<HTMLMetaElement>('meta[name="viewport"]')!.content += ", maximum-scale=1";
+  keepTextSize();
 }
 
 // ---------- 連線 ----------

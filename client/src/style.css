@@ -6,6 +6,8 @@
   color: var(--ink); line-height: 1.5;
 }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* iOS 版 Chrome 的「縮放文字」會寫進 body 的 style，要用 !important 才蓋得過；--text 由 textsize.ts 視需要調整 */
+body { -webkit-text-size-adjust: var(--text, 100%) !important; text-size-adjust: var(--text, 100%) !important; }
 * { box-sizing: border-box; }
 body {
   margin: 0; min-height: 100dvh; background-color: var(--mat);
